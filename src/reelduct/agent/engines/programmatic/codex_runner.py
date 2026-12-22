@@ -120,9 +120,17 @@ async def run_codex_exec(
     emit: EmitFn,
     cancel_event: asyncio.Event,
     thread_id: str | None = None,
+    model: str = "",
+    reasoning_effort: str = "",
     timeout_sec: int = 900,
 ) -> CodexResult:
     """Invoke Codex CLI non-interactively and stream JSONL progress events."""
+    model_flags: list[str] = []
+    if model.strip():
+        model_flags.extend(["-m", model.strip()])
+    if reasoning_effort.strip():
+        model_flags.extend(["-c", f"model_reasoning_effort={reasoning_effort.strip()}"])
+
     if thread_id:
         cmd = [
             codex_bin,
@@ -131,6 +139,7 @@ async def run_codex_exec(
             "--json",
             "--skip-git-repo-check",
             "--dangerously-bypass-approvals-and-sandbox",
+            *model_flags,
             thread_id,
             "-",
         ]
@@ -143,10 +152,20 @@ async def run_codex_exec(
             "--json",
             "--skip-git-repo-check",
             "--dangerously-bypass-approvals-and-sandbox",
+            *model_flags,
             "-",
         ]
 
-    await emit("codex", "status", "启动 Codex CLI", f"工作区: {workspace.name}" + (f" (resume {thread_id[:12]})" if thread_id else ""), 0.15, None)
+    model_label = model.strip() or "default"
+    effort_label = f" · effort={reasoning_effort.strip()}" if reasoning_effort.strip() else ""
+    await emit(
+        "codex",
+        "status",
+        f"启动 Codex CLI ({model_label}{effort_label})",
+        f"工作区: {workspace.name}" + (f" (resume {thread_id[:12]})" if thread_id else ""),
+        0.15,
+        {"cli_backend": "codex", "model": model_label},
+    )
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,

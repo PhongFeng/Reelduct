@@ -29,6 +29,22 @@ export interface AspectRatioSpec {
   label: string;
 }
 
+export interface CliModelOption {
+  id: string;
+  label: string;
+}
+
+export interface CliBackendInfo {
+  id: "codex" | "antigravity";
+  label: string;
+  available: boolean;
+  authenticated: boolean;
+  version: string;
+  default_model: string;
+  models: CliModelOption[];
+  hint: string;
+}
+
 export interface NodeCapabilities {
   hostname: string;
   platform: string;
@@ -37,6 +53,11 @@ export interface NodeCapabilities {
   paradigms: string[];
   codex_available: boolean;
   codex_version: string;
+  codex_default_model?: string;
+  agy_available?: boolean;
+  agy_authenticated?: boolean;
+  agy_version?: string;
+  cli_backends?: CliBackendInfo[];
   tts_available: boolean;
   tts_model: string;
   remotion_ready: boolean;
@@ -78,7 +99,11 @@ export interface ProjectSummary {
   voice: string;
   language: string;
   voice_instruct: string;
+  cli_backend?: "codex" | "antigravity";
+  model?: string;
+  reasoning_effort?: "low" | "medium" | "high";
   codex_thread_id: string | null;
+  agy_conversation_id?: string | null;
   published: boolean;
   status: string;
   latest_run_id: string | null;
@@ -104,6 +129,8 @@ export interface RunRecord {
   prompt: string;
   is_followup: boolean;
   options: Record<string, unknown>;
+  cli_backend?: string;
+  model_used?: string;
   node_id: string | null;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
   stage: string;
@@ -146,6 +173,8 @@ export interface ShowcaseItem {
   paradigm: string;
   aspect_ratio: string;
   voice: string;
+  cli_backend?: string;
+  model_used?: string;
   summary: string;
   version: number;
   duration_sec: number;
@@ -229,6 +258,9 @@ export const api = {
       language: string;
       voice_instruct: string;
       target_duration_sec: number;
+      cli_backend: "codex" | "antigravity";
+      model: string;
+      reasoning_effort: "low" | "medium" | "high";
     };
   }) =>
     apiFetch<{ project: ProjectSummary; run: RunRecord; message: ChatMessage }>("/api/studio/projects", {
@@ -245,6 +277,9 @@ export const api = {
         language: string;
         voice_instruct: string;
         target_duration_sec: number;
+        cli_backend: "codex" | "antigravity";
+        model: string;
+        reasoning_effort: "low" | "medium" | "high";
       };
     }
   ) =>

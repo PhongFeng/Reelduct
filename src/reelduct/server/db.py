@@ -166,6 +166,7 @@ class Database:
     def _init_schema(self) -> None:
         with self._lock:
             self._conn.executescript(SCHEMA_SQL)
+            self._migrate_columns()
             count = self._conn.execute("SELECT COUNT(*) FROM evolution_rules").fetchone()[0]
             if count == 0:
                 now = utc_now()
@@ -175,6 +176,21 @@ class Database:
                         (rid, cat, title, instr, src, now),
                     )
             self._conn.commit()
+
+    def _migrate_columns(self) -> None:
+        """Additive non-destructive schema upgrades for existing SQLite databases."""
+        migrations = [
+            ("projects", "cli_backend", "TEXT NOT NULL DEFAULT 'codex'"),
+            ("projects", "model", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "reasoning_effort", "TEXT NOT NULL DEFAULT 'medium'"),
+            ("projects", "agy_conversation_id", "TEXT"),
+            ("runs", "cli_backend", "TEXT NOT NULL DEFAULT 'codex'"),
+            ("runs", "model_used", "TEXT NOT NULL DEFAULT ''"),
+        ]
+        for table, col, col_def in migrations:
+            cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            if col not in cols:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}")
 
     def close(self) -> None:
         with self._lock:
@@ -254,6 +270,9 @@ class Database:
         voice: str = "Vivian",
         language: str = "Chinese",
         voice_instruct: str = "",
+        cli_backend: str = "codex",
+        model: str = "",
+        reasoning_effort: str = "medium",
     ) -> dict[str, Any]:
         pid = new_id("prj")
         now = utc_now()
@@ -261,10 +280,24 @@ class Database:
             self._conn.execute(
                 """
                 INSERT INTO projects
-                (id, title, paradigm, aspect_ratio, voice, language, voice_instruct, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                (id, title, paradigm, aspect_ratio, voice, language, voice_instruct,
+                 cli_backend, model, reasoning_effort, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
                 """,
-                (pid, title.strip()[:120] or "未命名视频项目", paradigm, aspect_ratio, voice, language, voice_instruct, now, now),
+                (
+                    pid,
+                    title.strip()[:120] or "未命名视频项目",
+                    paradigm,
+                    aspect_ratio,
+                    voice,
+                    language,
+                    voice_instruct,
+                    cli_backend,
+                    model,
+                    reasoning_effort,
+                    now,
+                    now,
+                ),
             )
             self._conn.commit()
             return self.get_project(pid)  # type: ignore[return-value]
@@ -317,7 +350,11 @@ class Database:
             "voice",
             "language",
             "voice_instruct",
+            "cli_backend",
+            "model",
+            "reasoning_effort",
             "codex_thread_id",
+            "agy_conversation_id",
             "published",
             "status",
             "latest_run_id",
@@ -344,6 +381,7 @@ class Database:
 
     @staticmethod
     def _row_to_project(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
         return {
             "id": row["id"],
             "title": row["title"],
@@ -352,7 +390,11 @@ class Database:
             "voice": row["voice"],
             "language": row["language"],
             "voice_instruct": row["voice_instruct"],
+            "cli_backend": row["cli_backend"] if "cli_backend" in keys else "codex",
+            "model": row["model"] if "model" in keys else "",
+            "reasoning_effort": row["reasoning_effort"] if "reasoning_effort" in keys else "medium",
             "codex_thread_id": row["codex_thread_id"],
+            "agy_conversation_id": row["agy_conversation_id"] if "agy_conversation_id" in keys else None,
             "published": bool(row["published"]),
             "status": row["status"],
             "latest_run_id": row["latest_run_id"],
@@ -401,12 +443,15 @@ class Database:
     ) -> dict[str, Any]:
         rid = new_id("run")
         now = utc_now()
+        cli_backend = str(options.get("cli_backend") or "codex")
+        model_used = str(options.get("model") or "")
         with self._lock:
             self._conn.execute(
                 """
                 INSERT INTO runs
-                (id, project_id, paradigm, prompt, is_followup, options_json, status, stage, progress, codex_thread_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'queued', 'queued', 0.0, ?, ?)
+                (id, project_id, paradigm, prompt, is_followup, options_json, cli_backend, model_used,
+                 status, stage, progress, codex_thread_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0.0, ?, ?)
                 """,
                 (
                     rid,
@@ -415,6 +460,8 @@ class Database:
                     prompt,
                     1 if is_followup else 0,
                     json.dumps(options, ensure_ascii=False),
+                    cli_backend,
+                    model_used,
                     codex_thread_id,
                     now,
                 ),
@@ -467,6 +514,8 @@ class Database:
             "status",
             "stage",
             "progress",
+            "cli_backend",
+            "model_used",
             "codex_thread_id",
             "assistant_summary",
             "error",
@@ -492,13 +541,17 @@ class Database:
 
     @staticmethod
     def _row_to_run(row: sqlite3.Row) -> dict[str, Any]:
+        keys = set(row.keys())
+        opts = json.loads(row["options_json"] or "{}")
         return {
             "id": row["id"],
             "project_id": row["project_id"],
             "paradigm": row["paradigm"],
             "prompt": row["prompt"],
             "is_followup": bool(row["is_followup"]),
-            "options": json.loads(row["options_json"] or "{}"),
+            "options": opts,
+            "cli_backend": (row["cli_backend"] if "cli_backend" in keys else "") or opts.get("cli_backend") or "codex",
+            "model_used": (row["model_used"] if "model_used" in keys else "") or opts.get("model") or "",
             "node_id": row["node_id"],
             "status": row["status"],
             "stage": row["stage"],

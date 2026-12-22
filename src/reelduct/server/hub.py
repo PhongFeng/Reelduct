@@ -205,6 +205,8 @@ class NodeHub:
                 status="succeeded",
                 stage="done",
                 progress=1.0,
+                cli_backend=msg.cli_backend or "codex",
+                model_used=msg.model_used or "",
                 codex_thread_id=msg.codex_thread_id,
                 assistant_summary=msg.assistant_summary,
                 qc=msg.qc.model_dump(),
@@ -215,9 +217,14 @@ class NodeHub:
                 "status": "ready",
                 "latest_run_id": msg.run_id,
                 "latest_artifact_id": msg.artifact_id,
+                "cli_backend": msg.cli_backend or "codex",
             }
+            if msg.model_used:
+                proj_updates["model"] = msg.model_used
             if msg.codex_thread_id:
                 proj_updates["codex_thread_id"] = msg.codex_thread_id
+            if msg.agy_conversation_id:
+                proj_updates["agy_conversation_id"] = msg.agy_conversation_id
             self.db.update_project(msg.project_id, **proj_updates)
             summary_text = msg.assistant_summary.strip() or f"视频生成完成（时长 {msg.duration_sec:.1f}s），已通过自动化质量检查并可在线预览。"
             self.db.add_message(msg.project_id, role="assistant", content=summary_text, run_id=msg.run_id)
@@ -255,6 +262,8 @@ class NodeHub:
                 msg.run_id,
                 status="failed",
                 stage="failed",
+                cli_backend=msg.cli_backend or "codex",
+                model_used=msg.model_used or "",
                 codex_thread_id=msg.codex_thread_id,
                 error=msg.error,
                 finished_at=utc_now(),
@@ -262,6 +271,8 @@ class NodeHub:
             proj_updates = {"status": "failed"}
             if msg.codex_thread_id:
                 proj_updates["codex_thread_id"] = msg.codex_thread_id
+            if msg.agy_conversation_id:
+                proj_updates["agy_conversation_id"] = msg.agy_conversation_id
             self.db.update_project(msg.project_id, **proj_updates)
             self.db.add_message(msg.project_id, role="assistant", content=f"本次生成失败：{msg.error}", run_id=msg.run_id)
             ev = self.db.append_run_event(msg.run_id, stage="failed", kind="error", title="任务执行失败", detail=msg.error)
@@ -317,6 +328,7 @@ class NodeHub:
                     prompt=run["prompt"],
                     is_followup=run["is_followup"],
                     codex_thread_id=run["codex_thread_id"] or project["codex_thread_id"],
+                    agy_conversation_id=project.get("agy_conversation_id"),
                     options=run["options"],
                     evolution_rules=self.db.list_evolution_rules(enabled_only=True),
                     conversation_context=history,

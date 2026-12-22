@@ -9,12 +9,26 @@ from pathlib import Path
 
 from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.base import EmitFn, EngineResult, VideoEngine
+from reelduct.agent.engines.programmatic.agy_runner import run_agy_exec
 from reelduct.agent.engines.programmatic.codex_runner import run_codex_exec
 from reelduct.agent.engines.programmatic.prompts import build_codex_prompt, build_repair_prompt
 from reelduct.agent.engines.programmatic.qc import build_source_bundle, inspect_video_qc
 from reelduct.agent.evolution import EvolutionMemory
 from reelduct.core.models import ASPECT_RATIOS
 from reelduct.core.protocol import RunDispatchMessage
+
+
+def _read_codex_default_model() -> str:
+    cfg = Path.home() / ".codex" / "config.toml"
+    if not cfg.is_file():
+        return ""
+    for line in cfg.read_text(encoding="utf-8", errors="ignore").splitlines():
+        s = line.strip()
+        if s.startswith("model ") or s.startswith("model="):
+            parts = s.split("=", 1)
+            if len(parts) == 2:
+                return parts[1].strip().strip('"').strip("'")
+    return ""
 
 
 class ProgrammaticVideoEngine(VideoEngine):
@@ -116,16 +130,50 @@ class ProgrammaticVideoEngine(VideoEngine):
         evolution_block = self.memory.render_prompt_section(dispatch.evolution_rules)
         prompt = build_codex_prompt(dispatch, evolution_block)
 
-        codex_res = await run_codex_exec(
-            codex_bin=self.config.codex_bin,
-            workspace=ws,
-            prompt=prompt,
-            env=env,
-            emit=emit,
-            cancel_event=cancel_event,
-            thread_id=dispatch.codex_thread_id if dispatch.is_followup else None,
-            timeout_sec=self.config.run_timeout_sec,
-        )
+        cli_backend = dispatch.options.cli_backend or "codex"
+        requested_model = (dispatch.options.model or "").strip()
+        reasoning_effort = (dispatch.options.reasoning_effort or "medium").strip()
+
+        codex_thread_id = dispatch.codex_thread_id if dispatch.is_followup else None
+        agy_conv_id = dispatch.agy_conversation_id if dispatch.is_followup else None
+        last_message = ""
+        stderr_tail = ""
+        resolved_model = requested_model
+
+        if cli_backend == "antigravity":
+            resolved_model = requested_model or "agy-default"
+            agy_res = await run_agy_exec(
+                agy_bin=self.config.agy_bin,
+                workspace=ws,
+                prompt=prompt,
+                env=env,
+                emit=emit,
+                cancel_event=cancel_event,
+                conversation_id=agy_conv_id,
+                model=requested_model,
+                reasoning_effort=reasoning_effort,
+                timeout_sec=self.config.run_timeout_sec,
+            )
+            agy_conv_id = agy_res.conversation_id or agy_conv_id
+            last_message = agy_res.last_message
+            stderr_tail = agy_res.stderr_tail
+        else:
+            resolved_model = requested_model or _read_codex_default_model() or "codex-default"
+            codex_res = await run_codex_exec(
+                codex_bin=self.config.codex_bin,
+                workspace=ws,
+                prompt=prompt,
+                env=env,
+                emit=emit,
+                cancel_event=cancel_event,
+                thread_id=codex_thread_id,
+                model=requested_model,
+                reasoning_effort=reasoning_effort,
+                timeout_sec=self.config.run_timeout_sec,
+            )
+            codex_thread_id = codex_res.thread_id or codex_thread_id
+            last_message = codex_res.last_message
+            stderr_tail = codex_res.stderr_tail
 
         learned_lesson: dict[str, str] | None = None
         await emit("qc", "qc", "运行确定性质量门禁", "校验视频/音频流、分辨率、时长与编码规范", 0.88, None)
@@ -136,27 +184,46 @@ class ProgrammaticVideoEngine(VideoEngine):
             rc, build_log = await self._run_build_fallback(ws, env, emit, cancel_event)
             qc = inspect_video_qc(final_mp4, expected_aspect_ratio=dispatch.options.aspect_ratio, env=env)
 
-            # Step 2: If still failing, trigger one self-healing Codex resume turn!
+            # Step 2: If still failing, trigger one self-healing CLI resume turn!
             if not qc.passed:
                 err_ctx = (
                     f"QC Issues: {'; '.join(qc.issues)}\n"
                     f"Build exit={rc}\n{build_log}\n"
-                    f"Codex stderr:\n{codex_res.stderr_tail}"
+                    f"CLI stderr:\n{stderr_tail}"
                 )
-                await emit("codex", "status", "触发 Agent 自愈修复", f"自动携带错误轨迹重试 Codex：{'; '.join(qc.issues[:3])}", 0.72, None)
-                repair_res = await run_codex_exec(
-                    codex_bin=self.config.codex_bin,
-                    workspace=ws,
-                    prompt=build_repair_prompt(err_ctx),
-                    env=env,
-                    emit=emit,
-                    cancel_event=cancel_event,
-                    thread_id=codex_res.thread_id,
-                    timeout_sec=min(480, self.config.run_timeout_sec),
-                )
-                codex_res.thread_id = repair_res.thread_id or codex_res.thread_id
-                if repair_res.last_message:
-                    codex_res.last_message = repair_res.last_message
+                await emit("codex", "status", "触发 Agent 自愈修复", f"自动携带错误轨迹重试 ({cli_backend})：{'; '.join(qc.issues[:3])}", 0.72, None)
+                if cli_backend == "antigravity":
+                    repair_agy = await run_agy_exec(
+                        agy_bin=self.config.agy_bin,
+                        workspace=ws,
+                        prompt=build_repair_prompt(err_ctx),
+                        env=env,
+                        emit=emit,
+                        cancel_event=cancel_event,
+                        conversation_id=agy_conv_id,
+                        model=requested_model,
+                        reasoning_effort=reasoning_effort,
+                        timeout_sec=min(480, self.config.run_timeout_sec),
+                    )
+                    agy_conv_id = repair_agy.conversation_id or agy_conv_id
+                    if repair_agy.last_message:
+                        last_message = repair_agy.last_message
+                else:
+                    repair_res = await run_codex_exec(
+                        codex_bin=self.config.codex_bin,
+                        workspace=ws,
+                        prompt=build_repair_prompt(err_ctx),
+                        env=env,
+                        emit=emit,
+                        cancel_event=cancel_event,
+                        thread_id=codex_thread_id,
+                        model=requested_model,
+                        reasoning_effort=reasoning_effort,
+                        timeout_sec=min(480, self.config.run_timeout_sec),
+                    )
+                    codex_thread_id = repair_res.thread_id or codex_thread_id
+                    if repair_res.last_message:
+                        last_message = repair_res.last_message
                 qc = inspect_video_qc(final_mp4, expected_aspect_ratio=dispatch.options.aspect_ratio, env=env)
                 if qc.passed:
                     learned_lesson = {
@@ -182,8 +249,8 @@ class ProgrammaticVideoEngine(VideoEngine):
             qc.model_dump(),
         )
 
-        summary = codex_res.last_message.strip() or (
-            f"已完成代码程序化视频生成（{qc.width}x{qc.height}，时长 {qc.duration_sec:.1f}s，含本地 Qwen3-TTS 配音与动态字幕）。"
+        summary = last_message.strip() or (
+            f"已完成代码程序化视频生成（{qc.width}x{qc.height}，时长 {qc.duration_sec:.1f}s，模型 {cli_backend}:{resolved_model}）。"
         )
         return EngineResult(
             video_path=final_mp4,
@@ -193,6 +260,9 @@ class ProgrammaticVideoEngine(VideoEngine):
             source_bundle_path=source_bundle,
             qc=qc,
             assistant_summary=summary,
-            codex_thread_id=codex_res.thread_id,
+            codex_thread_id=codex_thread_id,
+            agy_conversation_id=agy_conv_id,
+            cli_backend=cli_backend,
+            model_used=resolved_model,
             learned_lesson=learned_lesson,
         )

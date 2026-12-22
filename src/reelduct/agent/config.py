@@ -21,6 +21,22 @@ def _discover_codex_bin() -> str:
     return found or DEFAULT_MAC_CODEX_BIN
 
 
+def _discover_agy_bin() -> str:
+    env_bin = os.environ.get("REELDUCT_AGY_BIN", "").strip()
+    if env_bin:
+        return env_bin
+    for cand in (
+        Path.home() / ".local" / "bin" / "agy",
+        Path.home() / ".antigravity" / "bin" / "agy",
+        Path.home() / ".gemini" / "antigravity-cli" / "bin" / "agy",
+        Path("/usr/local/bin/agy"),
+        Path("/opt/homebrew/bin/agy"),
+    ):
+        if cand.is_file():
+            return str(cand)
+    return shutil.which("agy") or "agy"
+
+
 def _discover_template_dir(agent_home: Path) -> Path:
     env_dir = os.environ.get("REELDUCT_TEMPLATE_DIR", "").strip()
     if env_dir:
@@ -42,6 +58,7 @@ class AgentConfig:
     template_dir: Path
     remotion_base_dir: Path
     codex_bin: str
+    agy_bin: str
     tts_url: str
     run_timeout_sec: int
     bind_interface: str = ""
@@ -68,6 +85,8 @@ class AgentConfig:
     def extra_bin_dirs(self) -> list[str]:
         candidates = [
             str(Path.home() / "node" / "bin"),
+            str(Path.home() / ".local" / "bin"),
+            str(Path.home() / ".antigravity" / "bin"),
             str(self.agent_home / "bin"),
             str(self.agent_home / "venv" / "bin"),
             str(Path(sys.executable).resolve().parent),
@@ -113,6 +132,7 @@ class AgentConfig:
             template_dir=_discover_template_dir(agent_home),
             remotion_base_dir=remotion_base,
             codex_bin=str(ov.get("codex_bin") or _discover_codex_bin()),
+            agy_bin=str(ov.get("agy_bin") or _discover_agy_bin()),
             tts_url=str(ov.get("tts_url") or os.environ.get("REELDUCT_TTS_URL") or "http://127.0.0.1:8791").rstrip("/"),
             run_timeout_sec=int(ov.get("run_timeout_sec") or os.environ.get("REELDUCT_RUN_TIMEOUT_SEC") or 900),
             bind_interface=str(ov.get("bind_interface") or os.environ.get("REELDUCT_BIND_IFACE") or "").strip(),

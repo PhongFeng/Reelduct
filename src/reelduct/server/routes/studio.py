@@ -119,6 +119,9 @@ async def create_project(
         voice=body.options.voice,
         language=body.options.language,
         voice_instruct=body.options.voice_instruct,
+        cli_backend=body.options.cli_backend,
+        model=body.options.model,
+        reasoning_effort=body.options.reasoning_effort,
     )
     run = db.create_run(
         project_id=project["id"],
@@ -229,6 +232,9 @@ async def send_followup(
         voice=project["voice"],
         language=project["language"],
         voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
+        cli_backend=project.get("cli_backend") or "codex",
+        model=project.get("model") or "",
+        reasoning_effort=project.get("reasoning_effort") or "medium",
     )
     db.update_project(
         project_id,
@@ -236,6 +242,9 @@ async def send_followup(
         voice=opts.voice,
         language=opts.language,
         voice_instruct=opts.voice_instruct,
+        cli_backend=opts.cli_backend,
+        model=opts.model,
+        reasoning_effort=opts.reasoning_effort,
     )
     run = db.create_run(
         project_id=project_id,

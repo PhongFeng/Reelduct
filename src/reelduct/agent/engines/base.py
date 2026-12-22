@@ -23,6 +23,9 @@ class EngineResult:
     qc: QCReport
     assistant_summary: str
     codex_thread_id: str | None = None
+    agy_conversation_id: str | None = None
+    cli_backend: str = "codex"
+    model_used: str = ""
     learned_lesson: dict[str, str] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 

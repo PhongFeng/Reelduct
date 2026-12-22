@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from reelduct.agent.engines.programmatic.agy_runner import parse_agy_json_line, run_agy_exec
 from reelduct.agent.engines.programmatic.codex_runner import parse_codex_json_line, run_codex_exec
 from reelduct.agent.engines.programmatic.qc import build_source_bundle, inspect_video_qc
 from reelduct.agent.evolution import EvolutionMemory
@@ -96,3 +97,53 @@ for e in events:
     assert "视频制作完成" in res.last_message
     assert any(stage == "tts" for stage, *_ in captured)
     assert "src/Video.tsx" in res.files_changed
+
+
+@pytest.mark.asyncio
+async def test_mock_agy_runner_streams_events_and_captures_conversation_id(tmp_path: Path):
+    assert parse_agy_json_line("bad") is None
+    mock_script = tmp_path / "mock_agy.py"
+    mock_script.write_text(
+        """
+import json, sys
+argv = sys.argv[1:]
+assert "--model" in argv and "Gemini 4 Neon" in argv
+events = [
+    {"event": "init", "conversation_id": "conv_agy_777", "init": {"cwd": "."}},
+    {"event": "step_update", "step_update": {"conversation_id": "conv_agy_777", "step_type": "run_command", "state": "DONE", "command": "node scripts/tts.mjs"}},
+    {"event": "step_update", "step_update": {"conversation_id": "conv_agy_777", "step_type": "agent_response", "state": "DONE", "text_delta": "Antigravity 视频生成完成"}},
+    {"event": "result", "result": {"conversation_id": "conv_agy_777", "status": "SUCCESS", "response": "Antigravity 视频生成完成", "usage": {"total_tokens": 1234}}},
+]
+for e in events:
+    print(json.dumps(e, ensure_ascii=False), flush=True)
+""".strip(),
+        encoding="utf-8",
+    )
+    if sys.platform == "win32":
+        shim = tmp_path / "mock_agy.cmd"
+        shim.write_text(f'@echo off\n"{sys.executable}" "{mock_script}" %*\n', encoding="utf-8")
+    else:
+        shim = tmp_path / "mock_agy.sh"
+        shim.write_text(f'#!/usr/bin/env bash\nexec "{sys.executable}" "{mock_script}" "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+
+    captured = []
+
+    async def emit(stage, kind, title, detail, progress, meta):
+        captured.append((stage, kind, title, detail, progress))
+
+    res = await run_agy_exec(
+        agy_bin=str(shim),
+        workspace=tmp_path,
+        prompt="build video",
+        env={},
+        emit=emit,
+        cancel_event=asyncio.Event(),
+        model="Gemini 4 Neon",
+        reasoning_effort="high",
+        timeout_sec=30,
+    )
+    assert res.returncode == 0
+    assert res.conversation_id == "conv_agy_777"
+    assert "Antigravity 视频生成完成" in res.last_message
+    assert any(stage == "tts" for stage, *_ in captured)

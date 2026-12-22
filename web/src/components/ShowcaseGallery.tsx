@@ -130,6 +130,11 @@ export const ShowcaseGallery: React.FC<Props> = ({
                 <div className="video-card-title">{item.title}</div>
                 <div className="video-card-meta">
                   <span className="badge badge-accent">代码程序化视频</span>
+                  {item.model_used && (
+                    <span className="badge">
+                      {item.cli_backend === "antigravity" ? "Antigravity" : "Codex"} · {item.model_used}
+                    </span>
+                  )}
                   <span>{item.aspect_ratio}</span>
                   <span>{item.voice}</span>
                   <span>v{item.version}</span>

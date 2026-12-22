@@ -77,11 +77,35 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                         {node.online ? (node.busy_run_id ? "渲染执行中" : "空闲待命") : "离线"}
                       </span>
                     </div>
-                    <div style={{ marginTop: 10, display: "grid", gap: 5, fontSize: 12, color: "var(--muted)" }}>
+                    <div style={{ marginTop: 10, display: "grid", gap: 6, fontSize: 12, color: "var(--muted)" }}>
                       <div>硬件：{c.chip || "Unknown"} · {c.memory_gb ? `${c.memory_gb} GB` : "-"} · {c.hostname}</div>
-                      <div>Codex CLI：{c.codex_available ? `就绪 (${c.codex_version || "ok"})` : "未就绪"}</div>
+                      <div>
+                        Codex CLI：{c.codex_available ? `就绪 (${c.codex_version || "ok"})` : "未就绪"}
+                        {c.codex_default_model ? ` · 默认模型 ${c.codex_default_model}` : ""}
+                      </div>
+                      <div>
+                        Antigravity CLI (agy)：
+                        {c.agy_available
+                          ? c.agy_authenticated
+                            ? `已登录就绪 (${c.agy_version || "ok"})`
+                            : `已安装 (${c.agy_version || "ok"}) · 待执行 agy login 授权`
+                          : "未安装"}
+                      </div>
                       <div>本地 Qwen3-TTS：{c.tts_available ? `就绪 (${c.tts_model || "MLX"})` : "未就绪"}</div>
                       <div>Remotion / FFmpeg：{c.remotion_ready ? "模板预热完成" : "未预热"} / {c.ffmpeg_available ? "FFmpeg 就绪" : "缺失"}</div>
+                      {Array.isArray(c.cli_backends) && c.cli_backends.length > 0 && (
+                        <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", gap: 5 }}>
+                          {c.cli_backends.flatMap((b) =>
+                            b.available
+                              ? b.models.slice(0, 6).map((m) => (
+                                  <span key={`${b.id}-${m.id}`} className="badge">
+                                    {b.id}: {m.id}
+                                  </span>
+                                ))
+                              : []
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

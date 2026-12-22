@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field
 
 
 AspectRatio = Literal["16:9", "9:16", "3:4"]
+CliBackend = Literal["codex", "antigravity"]
+ReasoningEffort = Literal["low", "medium", "high"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 RunStage = Literal[
     "queued",
@@ -57,6 +59,22 @@ QWEN3_VOICES: list[VoicePreset] = [
 ]
 
 
+class CliModelOption(BaseModel):
+    id: str
+    label: str
+
+
+class CliBackendInfo(BaseModel):
+    id: CliBackend
+    label: str
+    available: bool = False
+    authenticated: bool = False
+    version: str = ""
+    default_model: str = ""
+    models: list[CliModelOption] = Field(default_factory=list)
+    hint: str = ""
+
+
 class GenerationOptions(BaseModel):
     aspect_ratio: AspectRatio = "16:9"
     fps: int = 30
@@ -65,6 +83,9 @@ class GenerationOptions(BaseModel):
     voice_instruct: str = "清晰自然、节奏明快且有重点强调的科技解说语气"
     target_duration_sec: int = Field(default=25, ge=8, le=180)
     style_hint: str = ""
+    cli_backend: CliBackend = "codex"
+    model: str = ""
+    reasoning_effort: ReasoningEffort = "medium"
 
 
 class NodeCapabilities(BaseModel):
@@ -75,6 +96,11 @@ class NodeCapabilities(BaseModel):
     paradigms: list[str] = Field(default_factory=lambda: ["programmatic_code"])
     codex_available: bool = False
     codex_version: str = ""
+    codex_default_model: str = ""
+    agy_available: bool = False
+    agy_authenticated: bool = False
+    agy_version: str = ""
+    cli_backends: list[CliBackendInfo] = Field(default_factory=list)
     tts_available: bool = False
     tts_model: str = ""
     remotion_ready: bool = False

@@ -46,6 +46,9 @@ class RunCompletedMessage(BaseModel):
     run_id: str
     project_id: str
     codex_thread_id: str | None = None
+    agy_conversation_id: str | None = None
+    cli_backend: str = "codex"
+    model_used: str = ""
     assistant_summary: str = ""
     qc: QCReport
     artifact_id: str
@@ -58,6 +61,9 @@ class RunFailedMessage(BaseModel):
     run_id: str
     project_id: str
     codex_thread_id: str | None = None
+    agy_conversation_id: str | None = None
+    cli_backend: str = "codex"
+    model_used: str = ""
     error: str
     stage: RunStage = "failed"
 
@@ -84,6 +90,7 @@ class RunDispatchMessage(BaseModel):
     prompt: str
     is_followup: bool = False
     codex_thread_id: str | None = None
+    agy_conversation_id: str | None = None
     options: GenerationOptions = Field(default_factory=GenerationOptions)
     evolution_rules: list[dict[str, Any]] = Field(default_factory=list)
     conversation_context: list[dict[str, str]] = Field(default_factory=list)

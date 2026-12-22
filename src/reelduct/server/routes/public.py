@@ -50,6 +50,8 @@ async def public_showcase(request: Request) -> dict[str, object]:
                 "paradigm": proj["paradigm"],
                 "aspect_ratio": proj["aspect_ratio"],
                 "voice": proj["voice"],
+                "cli_backend": (run.get("cli_backend") if run else "") or proj.get("cli_backend") or "codex",
+                "model_used": (run.get("model_used") if run else "") or proj.get("model") or "",
                 "summary": (run.get("assistant_summary") if run else "") or "",
                 "version": art["version"],
                 "duration_sec": art["duration_sec"],

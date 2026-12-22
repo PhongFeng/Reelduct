@@ -35,7 +35,7 @@ export const LiveEventStream: React.FC<Props> = ({ run, events, onCancel }) => {
   return (
     <div className="stream-box">
       <div className="stream-head">
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span
             className={`dot ${
               active
@@ -46,6 +46,10 @@ export const LiveEventStream: React.FC<Props> = ({ run, events, onCancel }) => {
             }`}
           />
           <strong>{STAGE_LABEL[run.stage] || run.stage}</strong>
+          <span className="badge badge-accent">
+            {run.cli_backend === "antigravity" ? "Antigravity CLI" : "Codex CLI"}
+            {run.model_used ? ` · ${run.model_used}` : ""}
+          </span>
           <span style={{ color: "var(--muted)", fontFamily: "var(--mono)" }}>{pct}%</span>
         </div>
         {active && (
@@ -70,7 +74,7 @@ export const LiveEventStream: React.FC<Props> = ({ run, events, onCancel }) => {
                 {ev.kind}
               </span>
               <div className="stream-detail">
-                {ev.title && <strong style={{ color: "#f8fafc", marginRight: 6 }}>{ev.title}</strong>}
+                {ev.title && <strong style={{ color: "var(--text)", marginRight: 6 }}>{ev.title}</strong>}
                 {ev.detail}
               </div>
             </div>

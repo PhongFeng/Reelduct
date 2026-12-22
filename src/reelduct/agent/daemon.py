@@ -21,7 +21,7 @@ from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.base import VideoEngine
 from reelduct.agent.engines.programmatic.engine import ProgrammaticVideoEngine
 from reelduct.agent.evolution import EvolutionMemory
-from reelduct.core.models import NodeCapabilities
+from reelduct.core.models import CliBackendInfo, CliModelOption, NodeCapabilities
 from reelduct.core.protocol import (
     EvolutionSyncCommand,
     NodeHeartbeatMessage,
@@ -69,6 +69,44 @@ def _create_bound_tcp_socket(iface: str, host_ip: str, port: int, timeout: float
     return sock
 
 
+def _read_codex_models() -> tuple[str, list[CliModelOption]]:
+    default_model = ""
+    cfg_path = Path.home() / ".codex" / "config.toml"
+    if cfg_path.is_file():
+        for line in cfg_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if s.startswith("model ") or s.startswith("model="):
+                parts = s.split("=", 1)
+                if len(parts) == 2:
+                    default_model = parts[1].strip().strip('"').strip("'")
+                    break
+
+    options: list[CliModelOption] = []
+    seen: set[str] = set()
+    cache_path = Path.home() / ".codex" / "models_cache.json"
+    if cache_path.is_file():
+        try:
+            raw = json.loads(cache_path.read_text(encoding="utf-8"))
+            items = raw.get("models", raw) if isinstance(raw, dict) else raw
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    vis = str(item.get("visibility") or "list")
+                    if vis != "list":
+                        continue
+                    slug = str(item.get("slug") or item.get("id") or "").strip()
+                    label = str(item.get("display_name") or slug).strip()
+                    if slug and slug not in seen:
+                        seen.add(slug)
+                        options.append(CliModelOption(id=slug, label=label))
+        except Exception:
+            pass
+    if default_model and default_model not in seen:
+        options.insert(0, CliModelOption(id=default_model, label=default_model))
+    return default_model, options
+
+
 class ReelductAgentDaemon:
     def __init__(self, config: AgentConfig, engines: dict[str, VideoEngine] | None = None) -> None:
         self.config = config
@@ -88,6 +126,8 @@ class ReelductAgentDaemon:
 
         codex_ok = False
         codex_ver = ""
+        codex_default_model, codex_models = _read_codex_models()
+        codex_auth = (Path.home() / ".codex" / "auth.json").is_file()
         if Path(self.config.codex_bin).is_file() or shutil.which(self.config.codex_bin, path=env.get("PATH")):
             try:
                 proc = await asyncio.create_subprocess_exec(
@@ -103,6 +143,102 @@ class ReelductAgentDaemon:
                     codex_ver = out.decode("utf-8", errors="replace").strip().splitlines()[0][:60]
             except Exception:
                 pass
+
+        agy_ok = False
+        agy_auth = False
+        agy_ver = ""
+        agy_models: list[CliModelOption] = []
+        agy_default_model = ""
+        agy_resolved = self.config.agy_bin if Path(self.config.agy_bin).is_file() else shutil.which(self.config.agy_bin, path=env.get("PATH"))
+        if agy_resolved:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    agy_resolved,
+                    "--version",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                )
+                out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+                if proc.returncode == 0:
+                    agy_ok = True
+                    agy_ver = out.decode("utf-8", errors="replace").strip().splitlines()[0][:60]
+            except Exception:
+                pass
+        if agy_ok and agy_resolved:
+            try:
+                p_auth = await asyncio.create_subprocess_exec(
+                    agy_resolved,
+                    "login",
+                    "--status",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                )
+                await asyncio.wait_for(p_auth.communicate(), timeout=6)
+                agy_auth = p_auth.returncode == 0
+            except Exception:
+                agy_auth = False
+            if agy_auth:
+                try:
+                    p_mod = await asyncio.create_subprocess_exec(
+                        agy_resolved,
+                        "models",
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        env=env,
+                    )
+                    m_out, _ = await asyncio.wait_for(p_mod.communicate(), timeout=8)
+                    if p_mod.returncode == 0:
+                        for line in m_out.decode("utf-8", errors="replace").splitlines():
+                            s = line.strip()
+                            if not s or s.startswith(("Available", "Model", "-", "─", "Usage")):
+                                continue
+                            # Parse common table/bullet lines cleanly
+                            cleaned = s.lstrip("*•- ").strip()
+                            if not cleaned:
+                                continue
+                            parts = cleaned.split("  ", 1)
+                            mid = parts[0].strip()
+                            if mid and len(mid) < 64 and not any(x.id == mid for x in agy_models):
+                                agy_models.append(CliModelOption(id=mid, label=mid))
+                                if not agy_default_model and ("*" in s or "(default)" in s.lower()):
+                                    agy_default_model = mid
+                except Exception:
+                    pass
+            if not agy_models:
+                agy_models = [
+                    CliModelOption(id="Gemini 4 Neon", label="Gemini 4 Neon"),
+                    CliModelOption(id="Gemini 4 Carbon", label="Gemini 4 Carbon"),
+                    CliModelOption(id="Gemini 4 Hydrogen", label="Gemini 4 Hydrogen"),
+                ]
+
+        cli_backends = [
+            CliBackendInfo(
+                id="codex",
+                label="Codex CLI",
+                available=codex_ok,
+                authenticated=codex_auth,
+                version=codex_ver,
+                default_model=codex_default_model,
+                models=codex_models,
+                hint="" if codex_ok else "Mac mini 未检测到 Codex CLI",
+            ),
+            CliBackendInfo(
+                id="antigravity",
+                label="Antigravity CLI (agy)",
+                available=agy_ok,
+                authenticated=agy_auth,
+                version=agy_ver,
+                default_model=agy_default_model,
+                models=agy_models,
+                hint=(
+                    ""
+                    if (agy_ok and agy_auth)
+                    else ("已在 Mac mini 安装 agy，需在终端执行一次 `agy login` 完成账号授权即可切换使用" if agy_ok else "尚未安装 agy CLI")
+                ),
+            ),
+        ]
 
         tts_ok = False
         tts_model = ""
@@ -131,6 +267,11 @@ class ReelductAgentDaemon:
             paradigms=list(self.engines.keys()),
             codex_available=codex_ok,
             codex_version=codex_ver,
+            codex_default_model=codex_default_model,
+            agy_available=agy_ok,
+            agy_authenticated=agy_auth,
+            agy_version=agy_ver,
+            cli_backends=cli_backends,
             tts_available=tts_ok,
             tts_model=tts_model,
             remotion_ready=remotion_ready,
@@ -262,6 +403,9 @@ class ReelductAgentDaemon:
                 run_id=run_id,
                 project_id=project_id,
                 codex_thread_id=result.codex_thread_id,
+                agy_conversation_id=result.agy_conversation_id,
+                cli_backend=result.cli_backend,
+                model_used=result.model_used,
                 assistant_summary=result.assistant_summary,
                 qc=result.qc,
                 artifact_id=artifact_id,

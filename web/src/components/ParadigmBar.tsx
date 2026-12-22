@@ -37,7 +37,7 @@ export const ParadigmBar: React.FC<Props> = ({
   return (
     <header className="topbar">
       <div className="brand">
-        <div className="brand-mark">R</div>
+        <img src="/mark.svg" alt="Reelduct" className="brand-mark-img" />
         <div>
           <span className="brand-title">REELDUCT</span>
           <span className="brand-sub">AI Video Production OS</span>

@@ -17,7 +17,7 @@ if [ ! -x /opt/reelduct/venv/bin/python ]; then
   sudo python3 -m venv /opt/reelduct/venv
 fi
 sudo /opt/reelduct/venv/bin/pip install --upgrade pip wheel
-sudo /opt/reelduct/venv/bin/pip install --no-cache-dir "/opt/reelduct/app[server]"
+sudo /opt/reelduct/venv/bin/pip install --no-cache-dir -e "/opt/reelduct/app[server]"
 
 sudo chown -R reelduct:reelduct /var/lib/reelduct
 sudo chmod 750 /var/lib/reelduct

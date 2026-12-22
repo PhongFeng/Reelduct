@@ -63,13 +63,23 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [voice, setVoice] = useState("Vivian");
   const [voiceInstruct, setVoiceInstruct] = useState("清晰自然、节奏明快且有重点强调的科技解说语气");
   const [targetDuration, setTargetDuration] = useState(20);
+  const [cliBackend, setCliBackend] = useState<"codex" | "antigravity">("codex");
+  const [model, setModel] = useState("");
+  const [reasoningEffort, setReasoningEffort] = useState<"low" | "medium" | "high">("medium");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [inspectorTab, setInspectorTab] = useState<"storyboard" | "code" | "qc">("storyboard");
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [selectedCodeFile, setSelectedCodeFile] = useState<string>("");
 
+  const onlineNode = nodes.find((n) => n.online) || nodes[0] || null;
   const hasOnlineNode = nodes.some((n) => n.online);
+  const cliBackends = onlineNode?.capabilities?.cli_backends || [];
+  const activeBackendInfo = cliBackends.find((b) => b.id === cliBackend) || null;
+  const availableModels = activeBackendInfo?.models || [];
+  const resolvedDefaultModel =
+    activeBackendInfo?.default_model ||
+    (cliBackend === "codex" ? onlineNode?.capabilities?.codex_default_model || "gpt-6.3-astra" : "");
 
   const loadDetail = async (pid: string) => {
     try {
@@ -79,6 +89,9 @@ export const StudioWorkspace: React.FC<Props> = ({
       setAspectRatio(data.project.aspect_ratio);
       setVoice(data.project.voice);
       if (data.project.voice_instruct) setVoiceInstruct(data.project.voice_instruct);
+      if (data.project.cli_backend) setCliBackend(data.project.cli_backend);
+      setModel(data.project.model || "");
+      if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
       setSelectedArtifactId((prev) =>
         data.artifacts.some((a) => a.id === prev) ? prev : data.artifacts[0]?.id ?? null
       );
@@ -170,6 +183,9 @@ export const StudioWorkspace: React.FC<Props> = ({
       language: selectedVoiceObj?.language || "Chinese",
       voice_instruct: voiceInstruct,
       target_duration_sec: targetDuration,
+      cli_backend: cliBackend,
+      model,
+      reasoning_effort: reasoningEffort,
     };
     try {
       if (!selectedId) {
@@ -302,6 +318,46 @@ export const StudioWorkspace: React.FC<Props> = ({
 
         <div className="options-bar">
           <label className="field-inline">
+            CLI 引擎
+            <select
+              className="select"
+              value={cliBackend}
+              onChange={(e) => {
+                const next = e.target.value as "codex" | "antigravity";
+                setCliBackend(next);
+                setModel("");
+              }}
+            >
+              <option value="codex">Codex CLI</option>
+              <option value="antigravity">Antigravity CLI (agy)</option>
+            </select>
+          </label>
+          <label className="field-inline">
+            模型
+            <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+              <option value="">
+                默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
+              </option>
+              {availableModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} ({m.id})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field-inline">
+            推理
+            <select
+              className="select"
+              value={reasoningEffort}
+              onChange={(e) => setReasoningEffort(e.target.value as "low" | "medium" | "high")}
+            >
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+          <label className="field-inline">
             比例
             <select
               className="select"
@@ -326,7 +382,7 @@ export const StudioWorkspace: React.FC<Props> = ({
             </select>
           </label>
           <label className="field-inline">
-            目标时长
+            时长
             <select
               className="select"
               value={targetDuration}
@@ -342,6 +398,11 @@ export const StudioWorkspace: React.FC<Props> = ({
         </div>
 
         <div className="pane-body">
+          {activeBackendInfo && activeBackendInfo.hint && (
+            <div className="warn-banner" style={{ marginBottom: 10 }}>
+              {activeBackendInfo.hint}
+            </div>
+          )}
           {error && (
             <div className="error-banner" style={{ marginBottom: 12 }}>
               {error}
@@ -373,15 +434,24 @@ export const StudioWorkspace: React.FC<Props> = ({
           ) : (
             <>
               <div className="chat-feed">
-                {detail.messages.map((m) => (
-                  <div key={m.id} className={`chat-bubble ${m.role}`}>
-                    <div className="chat-meta">
-                      <strong>{m.role === "user" ? "制片指令" : "Reelduct Agent"}</strong>
-                      <span>{m.created_at.replace("T", " ").replace("Z", "")}</span>
+                {detail.messages.map((m) => {
+                  const matchedRun = m.run_id ? detail.runs.find((r) => r.id === m.run_id) : null;
+                  return (
+                    <div key={m.id} className={`chat-bubble ${m.role}`}>
+                      <div className="chat-meta">
+                        <strong>{m.role === "user" ? "制片指令" : "Reelduct Agent"}</strong>
+                        {matchedRun && (
+                          <span className="badge badge-accent">
+                            {matchedRun.cli_backend === "antigravity" ? "Antigravity" : "Codex"}
+                            {matchedRun.model_used ? ` · ${matchedRun.model_used}` : ""}
+                          </span>
+                        )}
+                        <span>{m.created_at.replace("T", " ").replace("Z", "")}</span>
+                      </div>
+                      {m.content}
                     </div>
-                    {m.content}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               {latestRun && (
                 <LiveEventStream run={latestRun} events={liveEvents} onCancel={handleCancelRun} />
@@ -529,7 +599,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                             </strong>
                             {Boolean(sc.voice) && <span className="badge">{String(sc.voice)}</span>}
                           </div>
-                          <div style={{ fontSize: 12.5, color: "#dbeafe", lineHeight: 1.6 }}>
+                          <div style={{ fontSize: 12.5, color: "var(--text)", lineHeight: 1.6 }}>
                             {String(sc.narration || "")}
                           </div>
                         </div>
