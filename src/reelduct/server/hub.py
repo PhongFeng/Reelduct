@@ -1,0 +1,372 @@
+"""Compute Node WebSocket Hub & browser SSE event fan-out."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+from fastapi import WebSocket
+
+from reelduct import __version__
+from reelduct.core.protocol import (
+    EvolutionSyncCommand,
+    NodeHeartbeatMessage,
+    NodeHelloMessage,
+    RunCancelCommand,
+    RunCancelledMessage,
+    RunCompletedMessage,
+    RunDispatchMessage,
+    RunEventMessage,
+    RunFailedMessage,
+    RunStartedMessage,
+    ServerWelcomeMessage,
+)
+from reelduct.server.db import Database, utc_now
+
+logger = logging.getLogger("reelduct.hub")
+
+
+@dataclass
+class ConnectedNode:
+    node_id: str
+    name: str
+    websocket: WebSocket
+    paradigms: list[str]
+    busy_run_id: str | None = None
+
+
+class NodeHub:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self._nodes: dict[str, ConnectedNode] = {}
+        self._run_subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
+        self._studio_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._lock = asyncio.Lock()
+
+    # ------------------------------------------------------ Browser SSE pubsub
+    def subscribe_run(self, run_id: str) -> asyncio.Queue[dict[str, Any]]:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
+        self._run_subscribers.setdefault(run_id, set()).add(q)
+        return q
+
+    def unsubscribe_run(self, run_id: str, q: asyncio.Queue[dict[str, Any]]) -> None:
+        subs = self._run_subscribers.get(run_id)
+        if subs:
+            subs.discard(q)
+            if not subs:
+                self._run_subscribers.pop(run_id, None)
+
+    def subscribe_studio(self) -> asyncio.Queue[dict[str, Any]]:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=128)
+        self._studio_subscribers.add(q)
+        return q
+
+    def unsubscribe_studio(self, q: asyncio.Queue[dict[str, Any]]) -> None:
+        self._studio_subscribers.discard(q)
+
+    def _publish_run(self, run_id: str, payload: dict[str, Any]) -> None:
+        for q in list(self._run_subscribers.get(run_id, ())):
+            try:
+                q.put_nowait(payload)
+            except asyncio.QueueFull:
+                pass
+
+    def publish_studio(self, event_type: str, data: dict[str, Any]) -> None:
+        payload = {"type": event_type, "data": data}
+        for q in list(self._studio_subscribers):
+            try:
+                q.put_nowait(payload)
+            except asyncio.QueueFull:
+                pass
+
+    # ------------------------------------------------------- Node WS lifecycle
+    async def register_node(self, ws: WebSocket, hello: NodeHelloMessage) -> ConnectedNode:
+        async with self._lock:
+            old = self._nodes.get(hello.node_id)
+            if old and old.websocket is not ws:
+                try:
+                    await old.websocket.close(code=4000, reason="Replaced by newer connection")
+                except Exception:
+                    pass
+            conn = ConnectedNode(
+                node_id=hello.node_id,
+                name=hello.name,
+                websocket=ws,
+                paradigms=list(hello.capabilities.paradigms or ["programmatic_code"]),
+                busy_run_id=hello.busy_run_id,
+            )
+            self._nodes[hello.node_id] = conn
+            node_row = self.db.upsert_node(
+                node_id=hello.node_id,
+                name=hello.name,
+                online=True,
+                capabilities=hello.capabilities.model_dump(),
+                busy_run_id=hello.busy_run_id,
+            )
+        welcome = ServerWelcomeMessage(
+            server_version=__version__,
+            evolution_rules=self.db.list_evolution_rules(enabled_only=True),
+        )
+        await ws.send_text(welcome.model_dump_json())
+        self.publish_studio("node.updated", node_row)
+        await self.try_dispatch()
+        return conn
+
+    async def unregister_node(self, node_id: str, ws: WebSocket) -> None:
+        async with self._lock:
+            current = self._nodes.get(node_id)
+            if current is None or current.websocket is not ws:
+                return
+            self._nodes.pop(node_id, None)
+        self.db.set_node_offline(node_id)
+        # Fail any run that was actively running on this node so UI does not stall forever.
+        for run in self.db.list_running_runs_for_node(node_id):
+            err = f"算力节点 {node_id} 在任务执行中断开连接，可重新发起执行。"
+            self.db.update_run(run["id"], status="failed", stage="failed", error=err, finished_at=utc_now())
+            self.db.update_project(run["project_id"], status="failed")
+            ev = self.db.append_run_event(run["id"], stage="failed", kind="error", title="算力节点断线", detail=err)
+            self._publish_run(run["id"], {"event": "log", "data": ev})
+            self._publish_run(run["id"], {"event": "done", "data": {"status": "failed", "error": err}})
+        node_row = self.db.get_node(node_id)
+        if node_row:
+            self.publish_studio("node.updated", node_row)
+
+    async def handle_node_message(self, node_id: str, raw_text: str) -> None:
+        try:
+            data = json.loads(raw_text)
+        except json.JSONDecodeError:
+            logger.warning("Ignoring malformed JSON from node %s", node_id)
+            return
+        msg_type = data.get("type")
+        if msg_type == "node.heartbeat":
+            msg = NodeHeartbeatMessage.model_validate(data)
+            conn = self._nodes.get(node_id)
+            if conn:
+                conn.busy_run_id = msg.busy_run_id
+                if msg.capabilities:
+                    conn.paradigms = list(msg.capabilities.paradigms or ["programmatic_code"])
+            node_row = self.db.upsert_node(
+                node_id=node_id,
+                name=conn.name if conn else node_id,
+                online=True,
+                capabilities=msg.capabilities.model_dump() if msg.capabilities else None,
+                busy_run_id=msg.busy_run_id,
+            )
+            self.publish_studio("node.updated", node_row)
+            if msg.busy_run_id is None:
+                await self.try_dispatch()
+            return
+
+        if msg_type == "run.started":
+            msg = RunStartedMessage.model_validate(data)
+            self.db.update_run(
+                msg.run_id,
+                node_id=node_id,
+                status="running",
+                stage="preparing",
+                started_at=utc_now(),
+            )
+            self.db.update_project(msg.project_id, status="running")
+            ev = self.db.append_run_event(
+                msg.run_id,
+                stage="preparing",
+                kind="status",
+                title="算力节点已接单",
+                detail=f"节点 {node_id} 开始执行任务",
+                progress=0.05,
+            )
+            self._publish_run(msg.run_id, {"event": "log", "data": ev})
+            self.publish_studio("project.updated", {"project_id": msg.project_id, "status": "running", "run_id": msg.run_id})
+            return
+
+        if msg_type == "run.event":
+            msg = RunEventMessage.model_validate(data)
+            ev = self.db.append_run_event(
+                msg.run_id,
+                stage=msg.stage,
+                kind=msg.kind,
+                title=msg.title,
+                detail=msg.detail,
+                progress=msg.progress,
+                meta=msg.meta,
+            )
+            self._publish_run(msg.run_id, {"event": "log", "data": ev})
+            return
+
+        if msg_type == "run.completed":
+            msg = RunCompletedMessage.model_validate(data)
+            conn = self._nodes.get(node_id)
+            if conn and conn.busy_run_id == msg.run_id:
+                conn.busy_run_id = None
+            self.db.update_run(
+                msg.run_id,
+                status="succeeded",
+                stage="done",
+                progress=1.0,
+                codex_thread_id=msg.codex_thread_id,
+                assistant_summary=msg.assistant_summary,
+                qc=msg.qc.model_dump(),
+                artifact_id=msg.artifact_id,
+                finished_at=utc_now(),
+            )
+            proj_updates: dict[str, Any] = {
+                "status": "ready",
+                "latest_run_id": msg.run_id,
+                "latest_artifact_id": msg.artifact_id,
+            }
+            if msg.codex_thread_id:
+                proj_updates["codex_thread_id"] = msg.codex_thread_id
+            self.db.update_project(msg.project_id, **proj_updates)
+            summary_text = msg.assistant_summary.strip() or f"视频生成完成（时长 {msg.duration_sec:.1f}s），已通过自动化质量检查并可在线预览。"
+            self.db.add_message(msg.project_id, role="assistant", content=summary_text, run_id=msg.run_id)
+            if msg.learned_lesson and msg.learned_lesson.get("title") and msg.learned_lesson.get("instruction"):
+                self.db.create_evolution_rule(
+                    title=msg.learned_lesson["title"],
+                    instruction=msg.learned_lesson["instruction"],
+                    category=msg.learned_lesson.get("category", "engineering"),
+                    source="auto_fix",
+                )
+            ev = self.db.append_run_event(
+                msg.run_id,
+                stage="done",
+                kind="status",
+                title="成片交付完成",
+                detail=summary_text,
+                progress=1.0,
+                meta={"artifact_id": msg.artifact_id, "duration_sec": msg.duration_sec},
+            )
+            self._publish_run(msg.run_id, {"event": "log", "data": ev})
+            self._publish_run(
+                msg.run_id,
+                {"event": "done", "data": {"status": "succeeded", "artifact_id": msg.artifact_id, "summary": summary_text}},
+            )
+            self.publish_studio("project.updated", {"project_id": msg.project_id, "status": "ready", "run_id": msg.run_id})
+            await self.try_dispatch()
+            return
+
+        if msg_type == "run.failed":
+            msg = RunFailedMessage.model_validate(data)
+            conn = self._nodes.get(node_id)
+            if conn and conn.busy_run_id == msg.run_id:
+                conn.busy_run_id = None
+            self.db.update_run(
+                msg.run_id,
+                status="failed",
+                stage="failed",
+                codex_thread_id=msg.codex_thread_id,
+                error=msg.error,
+                finished_at=utc_now(),
+            )
+            proj_updates = {"status": "failed"}
+            if msg.codex_thread_id:
+                proj_updates["codex_thread_id"] = msg.codex_thread_id
+            self.db.update_project(msg.project_id, **proj_updates)
+            self.db.add_message(msg.project_id, role="assistant", content=f"本次生成失败：{msg.error}", run_id=msg.run_id)
+            ev = self.db.append_run_event(msg.run_id, stage="failed", kind="error", title="任务执行失败", detail=msg.error)
+            self._publish_run(msg.run_id, {"event": "log", "data": ev})
+            self._publish_run(msg.run_id, {"event": "done", "data": {"status": "failed", "error": msg.error}})
+            self.publish_studio("project.updated", {"project_id": msg.project_id, "status": "failed", "run_id": msg.run_id})
+            await self.try_dispatch()
+            return
+
+        if msg_type == "run.cancelled":
+            msg = RunCancelledMessage.model_validate(data)
+            conn = self._nodes.get(node_id)
+            if conn and conn.busy_run_id == msg.run_id:
+                conn.busy_run_id = None
+            self.db.update_run(
+                msg.run_id,
+                status="cancelled",
+                stage="cancelled",
+                error=msg.reason,
+                finished_at=utc_now(),
+            )
+            self.db.update_project(msg.project_id, status="idle")
+            self.db.add_message(msg.project_id, role="assistant", content=f"任务已取消：{msg.reason}", run_id=msg.run_id)
+            ev = self.db.append_run_event(msg.run_id, stage="cancelled", kind="status", title="任务已中止", detail=msg.reason)
+            self._publish_run(msg.run_id, {"event": "log", "data": ev})
+            self._publish_run(msg.run_id, {"event": "done", "data": {"status": "cancelled", "error": msg.reason}})
+            self.publish_studio("project.updated", {"project_id": msg.project_id, "status": "idle", "run_id": msg.run_id})
+            await self.try_dispatch()
+
+    # ------------------------------------------------------------ Dispatching
+    async def try_dispatch(self) -> bool:
+        async with self._lock:
+            idle_nodes = [n for n in self._nodes.values() if n.busy_run_id is None]
+            if not idle_nodes:
+                return False
+            for node in idle_nodes:
+                run = self.db.get_next_queued_run(paradigms=node.paradigms)
+                if not run:
+                    continue
+                project = self.db.get_project(run["project_id"])
+                if not project:
+                    self.db.update_run(run["id"], status="failed", error="Project missing", finished_at=utc_now())
+                    continue
+                history = [
+                    {"role": m["role"], "content": m["content"]}
+                    for m in self.db.list_messages(project["id"])[-8:]
+                ]
+                cmd = RunDispatchMessage(
+                    run_id=run["id"],
+                    project_id=project["id"],
+                    project_title=project["title"],
+                    paradigm=run["paradigm"],
+                    prompt=run["prompt"],
+                    is_followup=run["is_followup"],
+                    codex_thread_id=run["codex_thread_id"] or project["codex_thread_id"],
+                    options=run["options"],
+                    evolution_rules=self.db.list_evolution_rules(enabled_only=True),
+                    conversation_context=history,
+                )
+                node.busy_run_id = run["id"]
+                self.db.update_run(run["id"], node_id=node.node_id, status="running", stage="preparing", started_at=utc_now())
+                self.db.update_project(project["id"], status="running")
+                try:
+                    await node.websocket.send_text(cmd.model_dump_json())
+                except Exception as exc:
+                    node.busy_run_id = None
+                    self.db.update_run(run["id"], node_id=None, status="queued", stage="queued", started_at=None)
+                    self.db.update_project(project["id"], status="queued")
+                    logger.warning("Failed dispatching run %s to node %s: %s", run["id"], node.node_id, exc)
+                    continue
+                return True
+        return False
+
+    async def cancel_run(self, run_id: str, reason: str = "操作员手动中止") -> dict[str, Any] | None:
+        run = self.db.get_run(run_id)
+        if not run:
+            return None
+        if run["status"] == "queued":
+            self.db.update_run(run_id, status="cancelled", stage="cancelled", error=reason, finished_at=utc_now())
+            self.db.update_project(run["project_id"], status="idle")
+            ev = self.db.append_run_event(run_id, stage="cancelled", kind="status", title="已取消排队任务", detail=reason)
+            self._publish_run(run_id, {"event": "log", "data": ev})
+            self._publish_run(run_id, {"event": "done", "data": {"status": "cancelled", "error": reason}})
+            return self.db.get_run(run_id)
+        if run["status"] == "running" and run["node_id"]:
+            conn = self._nodes.get(run["node_id"])
+            if conn:
+                cmd = RunCancelCommand(run_id=run_id, reason=reason)
+                try:
+                    await conn.websocket.send_text(cmd.model_dump_json())
+                except Exception:
+                    pass
+                ev = self.db.append_run_event(run_id, stage=run["stage"], kind="status", title="正在请求算力节点中止", detail=reason)
+                self._publish_run(run_id, {"event": "log", "data": ev})
+            else:
+                self.db.update_run(run_id, status="cancelled", stage="cancelled", error=reason, finished_at=utc_now())
+                self.db.update_project(run["project_id"], status="idle")
+        return self.db.get_run(run_id)
+
+    async def broadcast_evolution_rules(self) -> None:
+        rules = self.db.list_evolution_rules(enabled_only=True)
+        cmd = EvolutionSyncCommand(rules=rules)
+        raw = cmd.model_dump_json()
+        for conn in list(self._nodes.values()):
+            try:
+                await conn.websocket.send_text(raw)
+            except Exception:
+                pass

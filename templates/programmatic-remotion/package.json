@@ -1,0 +1,24 @@
+{
+  "name": "reelduct-programmatic-video",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "tts": "node scripts/tts.mjs",
+    "build:video": "node scripts/build_video.mjs",
+    "typecheck": "tsc --noEmit",
+    "studio": "remotion studio src/index.ts"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.242",
+    "@remotion/transitions": "4.0.242",
+    "lucide-react": "^0.469.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.242"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "18.3.12",
+    "typescript": "5.7.2"
+  }
+}

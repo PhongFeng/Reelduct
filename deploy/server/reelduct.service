@@ -1,0 +1,24 @@
+[Unit]
+Description=Reelduct Control Plane (AI Video Production OS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=reelduct
+Group=reelduct
+WorkingDirectory=/opt/reelduct/app
+EnvironmentFile=/etc/reelduct/runtime.env
+StateDirectory=reelduct
+ExecStart=/opt/reelduct/venv/bin/reelduct server --host 127.0.0.1 --port 8787 --data-dir /var/lib/reelduct --web-dist /opt/reelduct/web/dist
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/reelduct
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

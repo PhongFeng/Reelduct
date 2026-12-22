@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+dist/
+build/
+
+# Node / Web / Remotion
+node_modules/
+web/dist/
+templates/programmatic-remotion/node_modules/
+templates/programmatic-remotion/out/
+templates/programmatic-remotion/public/audio/
+templates/programmatic-remotion/public/manifest.json
+
+# Runtime & secrets
+.env
+.env.local
+runtime.env
+*.db
+*.db-wal
+*.db-shm
+.reelduct-local/
+artifacts/
+workspaces/
+*.log
+*.mp4
+*.wav
+*.tmp
+
+# OS / Editor
+.DS_Store
+Thumbs.db

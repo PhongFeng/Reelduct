@@ -1,0 +1,13 @@
+{
+  "projectId": "template",
+  "runId": "template",
+  "title": "Reelduct Programmatic Video",
+  "aspectRatio": "16:9",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "voice": "Vivian",
+  "language": "Chinese",
+  "voiceInstruct": "清晰自然、节奏明快的科技解说语气",
+  "targetDurationSec": 20
+}

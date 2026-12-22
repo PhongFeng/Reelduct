@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.reelduct.tts</string>
+  <key>WorkingDirectory</key>
+  <string>__REELDUCT_HOME__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REELDUCT_HOME__/venv/bin/reelduct</string>
+    <string>tts</string>
+    <string>--host</string>
+    <string>127.0.0.1</string>
+    <string>--port</string>
+    <string>8791</string>
+    <string>--model</string>
+    <string>__TTS_MODEL__</string>
+    <string>--cache-dir</string>
+    <string>__REELDUCT_HOME__/cache/tts</string>
+    <string>--preload</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__REELDUCT_HOME__/venv/bin:__REELDUCT_HOME__/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>HTTP_PROXY</key>
+    <string>__PROXY_URL__</string>
+    <key>HTTPS_PROXY</key>
+    <string>__PROXY_URL__</string>
+    <key>NO_PROXY</key>
+    <string>127.0.0.1,localhost,::1</string>
+    <key>HF_HUB_DISABLE_TELEMETRY</key>
+    <string>1</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>__REELDUCT_HOME__/logs/tts.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REELDUCT_HOME__/logs/tts.log</string>
+</dict>
+</plist>

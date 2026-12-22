@@ -1,0 +1,28 @@
+{
+  "title": "Reelduct 代码程序化视频模板",
+  "subtitle": "Remotion + React + FFmpeg + Local Qwen3-TTS",
+  "theme": {
+    "bg": "#070b14",
+    "surface": "#111827",
+    "accent": "#38bdf8",
+    "secondary": "#10b981",
+    "text": "#f8fafc",
+    "muted": "#94a3b8"
+  },
+  "scenes": [
+    {
+      "id": "scene_01",
+      "title": "帧级精确的代码视频引擎",
+      "narration": "欢迎使用 Reelduct 代码程序化视频引擎，所有画面与图表由代码精准驱动。",
+      "voice": "Vivian",
+      "language": "Chinese",
+      "instruct": "清晰自然、节奏明快的科技解说语气",
+      "pauseAfterSec": 0.4,
+      "bullets": [
+        "Remotion + React 帧级动效",
+        "本地 MLX Qwen3-TTS 语音驱动帧长",
+        "FFmpeg 响度归一与浏览器秒开封装"
+      ]
+    }
+  ]
+}

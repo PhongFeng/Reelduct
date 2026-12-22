@@ -1,0 +1,196 @@
+import React, { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import {
+  api,
+  type AuthState,
+  type ParadigmSpec,
+  type ShowcaseItem,
+  type StudioBootstrap,
+} from "./api";
+import { LoginModal } from "./components/LoginModal";
+import { NodeStatusDrawer } from "./components/NodeStatusDrawer";
+import { ParadigmBar } from "./components/ParadigmBar";
+import { ShowcaseGallery } from "./components/ShowcaseGallery";
+import { StudioWorkspace } from "./components/StudioWorkspace";
+
+export default function App() {
+  const [auth, setAuth] = useState<AuthState>({
+    authenticated: false,
+    auth_required: true,
+    login_configured: false,
+    user: null,
+  });
+  const [paradigms, setParadigms] = useState<ParadigmSpec[]>([]);
+  const [showcaseItems, setShowcaseItems] = useState<ShowcaseItem[]>([]);
+  const [onlineFallback, setOnlineFallback] = useState(0);
+  const [bootstrap, setBootstrap] = useState<StudioBootstrap | null>(null);
+  const [viewMode, setViewMode] = useState<"studio" | "showcase">("showcase");
+  const [selectedParadigm, setSelectedParadigm] = useState<string>("programmatic_code");
+  const [inspectParadigm, setInspectParadigm] = useState<ParadigmSpec | null>(null);
+  const [showLogin, setShowLogin] = useState(false);
+  const [showNodeDrawer, setShowNodeDrawer] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  const loadPublic = async () => {
+    const pub = await api.publicShowcase();
+    setParadigms(pub.paradigms);
+    setShowcaseItems(pub.items);
+    setOnlineFallback(pub.online_compute_count);
+  };
+
+  const loadStudio = async () => {
+    const data = await api.studioBootstrap();
+    setBootstrap(data);
+    setParadigms(data.paradigms);
+  };
+
+  const refreshAll = async () => {
+    const me = await api.authMe();
+    setAuth(me);
+    await loadPublic();
+    if (me.authenticated) {
+      await loadStudio();
+      setViewMode("studio");
+    } else {
+      setBootstrap(null);
+      setViewMode("showcase");
+    }
+    setReady(true);
+  };
+
+  useEffect(() => {
+    void refreshAll();
+  }, []);
+
+  // Poll node status every 12s while authenticated so header badge stays live
+  useEffect(() => {
+    if (!auth.authenticated) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await api.listNodes();
+        setBootstrap((prev) => (prev ? { ...prev, nodes: res.nodes } : prev));
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 12000);
+    return () => window.clearInterval(timer);
+  }, [auth.authenticated]);
+
+  const handleSelectParadigm = (code: string) => {
+    setSelectedParadigm(code);
+    const spec = paradigms.find((p) => p.code === code);
+    if (spec && spec.status !== "active") {
+      setInspectParadigm(spec);
+    } else {
+      setInspectParadigm(null);
+    }
+  };
+
+  if (!ready) {
+    return (
+      <div className="app-shell" style={{ display: "grid", placeItems: "center", color: "var(--muted)" }}>
+        正在连接 Reelduct Control Plane...
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      <ParadigmBar
+        paradigms={paradigms}
+        selectedParadigm={selectedParadigm}
+        onSelectParadigm={handleSelectParadigm}
+        auth={auth}
+        viewMode={viewMode}
+        onChangeView={setViewMode}
+        nodes={bootstrap?.nodes || []}
+        onlineCountFallback={onlineFallback}
+        onOpenLogin={() => setShowLogin(true)}
+        onLogout={async () => {
+          await api.logout();
+          await refreshAll();
+        }}
+        onOpenNodeDrawer={() => setShowNodeDrawer(true)}
+      />
+
+      {auth.authenticated && viewMode === "studio" && bootstrap ? (
+        <StudioWorkspace
+          projects={bootstrap.projects}
+          voices={bootstrap.voices}
+          aspectRatios={bootstrap.aspect_ratios}
+          nodes={bootstrap.nodes}
+          onRefreshProjects={async () => {
+            await loadStudio();
+            await loadPublic();
+          }}
+        />
+      ) : (
+        <ShowcaseGallery
+          paradigms={paradigms}
+          items={showcaseItems}
+          authenticated={auth.authenticated}
+          onOpenLogin={() => setShowLogin(true)}
+          onEnterStudio={() => setViewMode("studio")}
+        />
+      )}
+
+      {showLogin && (
+        <LoginModal
+          onClose={() => setShowLogin(false)}
+          onSuccess={async () => {
+            setShowLogin(false);
+            await refreshAll();
+          }}
+        />
+      )}
+
+      {showNodeDrawer && bootstrap && (
+        <NodeStatusDrawer
+          nodes={bootstrap.nodes}
+          rules={bootstrap.evolution_rules}
+          onClose={() => setShowNodeDrawer(false)}
+          onRulesChanged={() => void loadStudio()}
+        />
+      )}
+
+      {inspectParadigm && (
+        <div className="modal-backdrop" onClick={() => setInspectParadigm(null)}>
+          <div className="modal-card" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 16 }}>
+                  范式 {inspectParadigm.index} · {inspectParadigm.name}
+                </div>
+                <div style={{ fontSize: 12, color: "var(--muted)" }}>{inspectParadigm.name_en}</div>
+              </div>
+              <button className="btn btn-ghost" onClick={() => setInspectParadigm(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <span className="badge badge-amber" style={{ alignSelf: "flex-start" }}>
+              架构扩展槽（v1 优先交付范式 4：代码程序化视频）
+            </span>
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.65 }}>{inspectParadigm.summary}</p>
+            <div className="kv-line"><strong>所属层级：</strong>{inspectParadigm.layer}</div>
+            <div className="kv-line"><strong>大模型角色：</strong>{inspectParadigm.llm_role}</div>
+            <div className="kv-line"><strong>像素/画面来源：</strong>{inspectParadigm.pixel_source}</div>
+            <div className="kv-line"><strong>核心优势：</strong>{inspectParadigm.strengths}</div>
+            <div className="kv-line"><strong>主要短板：</strong>{inspectParadigm.limitations}</div>
+            <div className="kv-line"><strong>最适合场景：</strong>{inspectParadigm.best_for}</div>
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setInspectParadigm(null);
+                  setSelectedParadigm("programmatic_code");
+                }}
+              >
+                切回当前激活的「4. 代码程序化视频」
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,414 @@
+"""Protected Studio control plane API (projects, multi-turn chat, SSE logs, artifacts, nodes, evolution)."""
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any, AsyncIterator
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from reelduct.core.models import ASPECT_RATIOS, GenerationOptions, QWEN3_VOICES
+from reelduct.core.paradigms import PARADIGMS, get_paradigm
+
+router = APIRouter(prefix="/api/studio", tags=["studio"])
+
+
+def require_operator_dep(request: Request) -> str:
+    return request.app.state.auth.require_operator(request)
+
+
+class CreateProjectRequest(BaseModel):
+    title: str = Field(default="", max_length=120)
+    prompt: str = Field(min_length=2, max_length=8000)
+    paradigm: str = "programmatic_code"
+    options: GenerationOptions = Field(default_factory=GenerationOptions)
+
+
+class FollowupMessageRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=8000)
+    options: GenerationOptions | None = None
+
+
+class UpdateProjectRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    published: bool | None = None
+
+
+class CreateEvolutionRuleRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=120)
+    instruction: str = Field(min_length=4, max_length=1000)
+    category: str = "visual"
+
+
+class UpdateEvolutionRuleRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    instruction: str | None = Field(default=None, max_length=1000)
+    category: str | None = None
+    enabled: bool | None = None
+
+
+def _derive_title(title: str, prompt: str) -> str:
+    if title.strip():
+        return title.strip()[:80]
+    first_line = prompt.strip().splitlines()[0].strip()
+    return first_line[:48] + ("…" if len(first_line) > 48 else "")
+
+
+def _enrich_artifact(project_id: str, art: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **art,
+        "video_url": f"/api/studio/media/{project_id}/{art['run_id']}/final.mp4",
+        "poster_url": f"/api/studio/media/{project_id}/{art['run_id']}/poster.jpg" if art.get("poster_relpath") else None,
+        "qc_url": f"/api/studio/media/{project_id}/{art['run_id']}/qc.json" if art.get("qc_relpath") else None,
+        "storyboard_url": f"/api/studio/media/{project_id}/{art['run_id']}/storyboard.json" if art.get("storyboard_relpath") else None,
+        "source_url": f"/api/studio/media/{project_id}/{art['run_id']}/source_bundle.json" if art.get("source_relpath") else None,
+    }
+
+
+@router.get("/bootstrap")
+async def studio_bootstrap(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
+    db = request.app.state.db
+    projects = db.list_projects(limit=100)
+    for p in projects:
+        if p.get("latest_artifact"):
+            p["latest_artifact"] = _enrich_artifact(p["id"], p["latest_artifact"])
+    return {
+        "paradigms": [p.model_dump() for p in PARADIGMS],
+        "voices": [v.model_dump() for v in QWEN3_VOICES],
+        "aspect_ratios": [a.model_dump() for a in ASPECT_RATIOS.values()],
+        "nodes": db.list_nodes(),
+        "projects": projects,
+        "evolution_rules": db.list_evolution_rules(),
+    }
+
+
+@router.get("/nodes")
+async def list_nodes(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
+    return {"nodes": request.app.state.db.list_nodes()}
+
+
+@router.get("/projects")
+async def list_projects(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
+    projects = request.app.state.db.list_projects(limit=100)
+    for p in projects:
+        if p.get("latest_artifact"):
+            p["latest_artifact"] = _enrich_artifact(p["id"], p["latest_artifact"])
+    return {"projects": projects}
+
+
+@router.post("/projects")
+async def create_project(
+    body: CreateProjectRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    spec = get_paradigm(body.paradigm)
+    if not spec:
+        raise HTTPException(status_code=400, detail=f"Unknown paradigm: {body.paradigm}")
+    if spec.status != "active":
+        raise HTTPException(status_code=400, detail=f"范式「{spec.name}」在 v1 为架构扩展槽，当前仅激活「代码程序化视频」")
+    db = request.app.state.db
+    hub = request.app.state.hub
+    title = _derive_title(body.title, body.prompt)
+    project = db.create_project(
+        title=title,
+        paradigm=body.paradigm,
+        aspect_ratio=body.options.aspect_ratio,
+        voice=body.options.voice,
+        language=body.options.language,
+        voice_instruct=body.options.voice_instruct,
+    )
+    run = db.create_run(
+        project_id=project["id"],
+        prompt=body.prompt.strip(),
+        options=body.options.model_dump(),
+        paradigm=body.paradigm,
+        is_followup=False,
+    )
+    msg = db.add_message(project["id"], role="user", content=body.prompt.strip(), run_id=run["id"])
+    db.append_run_event(run["id"], stage="queued", kind="status", title="任务已入队", detail="等待算力节点接单执行", progress=0.02)
+    await hub.try_dispatch()
+    project = db.get_project(project["id"])
+    run = db.get_run(run["id"])
+    hub.publish_studio("project.created", {"project_id": project["id"], "run_id": run["id"]})
+    return {"project": project, "run": run, "message": msg}
+
+
+@router.get("/projects/{project_id}")
+async def get_project(
+    project_id: str,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    storage = request.app.state.storage
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    messages = db.list_messages(project_id)
+    runs = db.list_runs(project_id)
+    artifacts = [_enrich_artifact(project_id, a) for a in db.list_artifacts(project_id)]
+    latest_storyboard = None
+    latest_sources = None
+    latest_qc = None
+    if artifacts:
+        top = artifacts[0]
+        latest_storyboard = storage.read_json(project_id, top["run_id"], "storyboard.json")
+        latest_sources = storage.read_json(project_id, top["run_id"], "source_bundle.json")
+        latest_qc = storage.read_json(project_id, top["run_id"], "qc.json")
+    latest_events = db.list_run_events(runs[0]["id"]) if runs else []
+    return {
+        "project": project,
+        "messages": messages,
+        "runs": runs,
+        "artifacts": artifacts,
+        "latest_events": latest_events,
+        "latest_storyboard": latest_storyboard,
+        "latest_sources": latest_sources,
+        "latest_qc": latest_qc,
+    }
+
+
+@router.patch("/projects/{project_id}")
+async def update_project(
+    project_id: str,
+    body: UpdateProjectRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    if not db.get_project(project_id):
+        raise HTTPException(status_code=404, detail="Project not found")
+    updates: dict[str, Any] = {}
+    if body.title is not None and body.title.strip():
+        updates["title"] = body.title.strip()
+    if body.published is not None:
+        updates["published"] = body.published
+    project = db.update_project(project_id, **updates)
+    return {"project": project}
+
+
+@router.delete("/projects/{project_id}")
+async def delete_project(
+    project_id: str,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    storage = request.app.state.storage
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    for run in db.list_runs(project_id):
+        if run["status"] in ("queued", "running"):
+            await request.app.state.hub.cancel_run(run["id"], reason="项目已删除")
+    db.delete_project(project_id)
+    storage.delete_project_artifacts(project_id)
+    return {"deleted": True, "project_id": project_id}
+
+
+@router.post("/projects/{project_id}/messages")
+async def send_followup(
+    project_id: str,
+    body: FollowupMessageRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    hub = request.app.state.hub
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    for r in db.list_runs(project_id):
+        if r["status"] in ("queued", "running"):
+            raise HTTPException(status_code=409, detail="当前项目已有任务在执行中，请等待完成或先中止当前任务")
+    opts = body.options or GenerationOptions(
+        aspect_ratio=project["aspect_ratio"],
+        voice=project["voice"],
+        language=project["language"],
+        voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
+    )
+    db.update_project(
+        project_id,
+        aspect_ratio=opts.aspect_ratio,
+        voice=opts.voice,
+        language=opts.language,
+        voice_instruct=opts.voice_instruct,
+    )
+    run = db.create_run(
+        project_id=project_id,
+        prompt=body.prompt.strip(),
+        options=opts.model_dump(),
+        paradigm=project["paradigm"],
+        is_followup=True,
+        codex_thread_id=project["codex_thread_id"],
+    )
+    msg = db.add_message(project_id, role="user", content=body.prompt.strip(), run_id=run["id"])
+    db.append_run_event(run["id"], stage="queued", kind="status", title="迭代修改任务已入队", detail="等待算力节点接单继续迭代", progress=0.02)
+    await hub.try_dispatch()
+    return {"project": db.get_project(project_id), "run": db.get_run(run["id"]), "message": msg}
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(
+    run_id: str,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    run = await request.app.state.hub.cancel_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return {"run": run}
+
+
+@router.get("/runs/{run_id}/events")
+async def get_run_events(
+    run_id: str,
+    request: Request,
+    after_seq: int = Query(default=0, ge=0),
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    run = db.get_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return {"run": run, "events": db.list_run_events(run_id, after_seq=after_seq)}
+
+
+@router.get("/runs/{run_id}/stream")
+async def stream_run_events(
+    run_id: str,
+    request: Request,
+    after_seq: int = Query(default=0, ge=0),
+    _: str = Depends(require_operator_dep),
+) -> StreamingResponse:
+    db = request.app.state.db
+    hub = request.app.state.hub
+    run = db.get_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+
+    async def event_generator() -> AsyncIterator[str]:
+        q = hub.subscribe_run(run_id)
+        last_seq = after_seq
+        try:
+            # Replay missed events first.
+            history = db.list_run_events(run_id, after_seq=last_seq)
+            for ev in history:
+                last_seq = max(last_seq, int(ev["seq"]))
+                yield f"id: {ev['seq']}\nevent: log\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+            latest_run = db.get_run(run_id)
+            if latest_run and latest_run["status"] in ("succeeded", "failed", "cancelled"):
+                done_payload = {
+                    "status": latest_run["status"],
+                    "artifact_id": latest_run["artifact_id"],
+                    "error": latest_run["error"],
+                    "summary": latest_run["assistant_summary"],
+                }
+                yield f"event: done\ndata: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
+                return
+
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    item = await asyncio.wait_for(q.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                ev_type = item.get("event", "log")
+                ev_data = item.get("data", {})
+                if ev_type == "log":
+                    seq = int(ev_data.get("seq", 0))
+                    if seq <= last_seq:
+                        continue
+                    last_seq = seq
+                    yield f"id: {seq}\nevent: log\ndata: {json.dumps(ev_data, ensure_ascii=False)}\n\n"
+                elif ev_type == "done":
+                    yield f"event: done\ndata: {json.dumps(ev_data, ensure_ascii=False)}\n\n"
+                    break
+        finally:
+            hub.unsubscribe_run(run_id, q)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+@router.get("/media/{project_id}/{run_id}/{filename}")
+async def studio_media(
+    project_id: str,
+    run_id: str,
+    filename: str,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> FileResponse:
+    storage = request.app.state.storage
+    path = storage.resolve_file(project_id, run_id, filename, public=False)
+    if not path:
+        raise HTTPException(status_code=404, detail="Artifact file not found")
+    if filename.endswith(".mp4"):
+        media_type = "video/mp4"
+    elif filename.endswith(".jpg"):
+        media_type = "image/jpeg"
+    else:
+        media_type = "application/json"
+    return FileResponse(path, media_type=media_type, filename=filename)
+
+
+@router.get("/evolution")
+async def list_evolution(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
+    return {"rules": request.app.state.db.list_evolution_rules()}
+
+
+@router.post("/evolution")
+async def create_evolution(
+    body: CreateEvolutionRuleRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    rule = request.app.state.db.create_evolution_rule(
+        title=body.title,
+        instruction=body.instruction,
+        category=body.category,
+        source="operator",
+    )
+    await request.app.state.hub.broadcast_evolution_rules()
+    return {"rule": rule}
+
+
+@router.patch("/evolution/{rule_id}")
+async def update_evolution(
+    rule_id: str,
+    body: UpdateEvolutionRuleRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    updates = body.model_dump(exclude_none=True)
+    rule = request.app.state.db.update_evolution_rule(rule_id, **updates)
+    if not rule:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    await request.app.state.hub.broadcast_evolution_rules()
+    return {"rule": rule}
+
+
+@router.delete("/evolution/{rule_id}")
+async def delete_evolution(
+    rule_id: str,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    ok = request.app.state.db.delete_evolution_rule(rule_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Rule not found")
+    await request.app.state.hub.broadcast_evolution_rules()
+    return {"deleted": True}

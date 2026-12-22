@@ -1,0 +1,128 @@
+"""Unified CLI entry point for Reelduct Server, Mac mini Agent, Local TTS, and Auth tools."""
+from __future__ import annotations
+
+import argparse
+import getpass
+import logging
+import sys
+
+from reelduct.server.auth import generate_token, hash_password
+
+
+def _setup_logging(verbose: bool = False) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+
+
+def _cmd_server(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from reelduct.server.app import create_app
+    from reelduct.server.config import ServerConfig
+
+    overrides: dict[str, object] = {}
+    if args.host:
+        overrides["host"] = args.host
+    if args.port:
+        overrides["port"] = args.port
+    if args.data_dir:
+        overrides["data_dir"] = args.data_dir
+    if args.web_dist:
+        overrides["web_dist_dir"] = args.web_dist
+    cfg = ServerConfig.from_env(overrides)
+    app = create_app(cfg)
+    uvicorn.run(app, host=cfg.host, port=cfg.port, log_level="info")
+    return 0
+
+
+def _cmd_agent(args: argparse.Namespace) -> int:
+    import asyncio
+
+    from reelduct.agent.config import AgentConfig
+    from reelduct.agent.daemon import ReelductAgentDaemon
+
+    overrides: dict[str, object] = {}
+    if args.server_url:
+        overrides["server_url"] = args.server_url
+    if args.token:
+        overrides["node_token"] = args.token
+    if args.home:
+        overrides["agent_home"] = args.home
+    if args.node_id:
+        overrides["node_id"] = args.node_id
+    cfg = AgentConfig.from_env(overrides)
+    daemon = ReelductAgentDaemon(cfg)
+    asyncio.run(daemon.run_forever())
+    return 0
+
+
+def _cmd_tts(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from reelduct.agent.tts_service import create_tts_app
+
+    app = create_tts_app(
+        model_id=args.model,
+        cache_dir=args.cache_dir,
+        preload=args.preload,
+    )
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def _cmd_auth_hash(args: argparse.Namespace) -> int:
+    password = args.password or getpass.getpass(f"Password for {args.user}: ")
+    if not password:
+        print("Error: password cannot be empty", file=sys.stderr)
+        return 1
+    pw_hash = hash_password(password)
+    session_secret = generate_token(32)
+    node_token = generate_token(32)
+    print(f"REELDUCT_OPERATOR_USER={args.user}")
+    print(f"REELDUCT_OPERATOR_PASS_HASH={pw_hash}")
+    print(f"REELDUCT_SESSION_SECRET={session_secret}")
+    print(f"REELDUCT_NODE_TOKEN={node_token}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="reelduct", description="Reelduct — AI Video Production & Evolution OS")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_srv = sub.add_parser("server", help="Run Reelduct cloud control plane")
+    p_srv.add_argument("--host", default=None)
+    p_srv.add_argument("--port", type=int, default=None)
+    p_srv.add_argument("--data-dir", default=None)
+    p_srv.add_argument("--web-dist", default=None)
+    p_srv.set_defaults(func=_cmd_server)
+
+    p_agt = sub.add_parser("agent", help="Run Reelduct compute node agent (Mac mini)")
+    p_agt.add_argument("--server-url", default=None)
+    p_agt.add_argument("--token", default=None)
+    p_agt.add_argument("--home", default=None)
+    p_agt.add_argument("--node-id", default=None)
+    p_agt.set_defaults(func=_cmd_agent)
+
+    p_tts = sub.add_parser("tts", help="Run local MLX Qwen3-TTS HTTP daemon")
+    p_tts.add_argument("--host", default="127.0.0.1")
+    p_tts.add_argument("--port", type=int, default=8791)
+    p_tts.add_argument("--model", default="mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit")
+    p_tts.add_argument("--cache-dir", default="~/Reelduct/cache/tts")
+    p_tts.add_argument("--preload", action="store_true", help="Load MLX weights eagerly on boot")
+    p_tts.set_defaults(func=_cmd_tts)
+
+    p_auth = sub.add_parser("auth-hash", help="Generate scrypt password hash, session secret, and node token")
+    p_auth.add_argument("--user", default="admin")
+    p_auth.add_argument("--password", default=None, help="Optional password (otherwise prompts securely)")
+    p_auth.set_defaults(func=_cmd_auth_hash)
+
+    args = parser.parse_args(argv)
+    _setup_logging(args.verbose)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

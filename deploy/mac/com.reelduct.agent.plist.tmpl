@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.reelduct.agent</string>
+  <key>WorkingDirectory</key>
+  <string>__REELDUCT_HOME__/app</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REELDUCT_HOME__/venv/bin/reelduct</string>
+    <string>agent</string>
+    <string>--server-url</string>
+    <string>__SERVER_URL__</string>
+    <string>--home</string>
+    <string>__REELDUCT_HOME__</string>
+    <string>--node-id</string>
+    <string>__NODE_ID__</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__HOME__/node/bin:__REELDUCT_HOME__/bin:__REELDUCT_HOME__/venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>REELDUCT_NODE_NAME</key>
+    <string>__NODE_NAME__</string>
+    <key>REELDUCT_TTS_URL</key>
+    <string>http://127.0.0.1:8791</string>
+    <key>REELDUCT_CODEX_BIN</key>
+    <string>/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex</string>
+    <key>REELDUCT_BIND_IFACE</key>
+    <string>__BIND_IFACE__</string>
+    <key>REELDUCT_SERVER_IP</key>
+    <string>__SERVER_IP__</string>
+    <key>HTTP_PROXY</key>
+    <string>__PROXY_URL__</string>
+    <key>HTTPS_PROXY</key>
+    <string>__PROXY_URL__</string>
+    <key>NO_PROXY</key>
+    <string>127.0.0.1,localhost,::1</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>__REELDUCT_HOME__/logs/agent.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REELDUCT_HOME__/logs/agent.log</string>
+</dict>
+</plist>
