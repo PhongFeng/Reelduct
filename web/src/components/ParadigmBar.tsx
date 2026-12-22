@@ -49,25 +49,27 @@ export const ParadigmBar: React.FC<Props> = ({
           </div>
         </a>
 
-        <nav className="paradigm-strip paradigm-strip-desktop" aria-label="视频制作范式">
-          {paradigms.map((p) => {
-            const isEngineActive = p.status === "active";
-            const isSelected = selectedParadigm === p.code;
-            return (
-              <button
-                key={p.code}
-                className={`paradigm-pill ${isEngineActive ? "active-engine" : ""} ${
-                  isSelected ? "selected" : ""
-                }`}
-                onClick={() => onSelectParadigm(p.code)}
-                title={`${p.name} — ${p.llm_role} (${p.layer})`}
-              >
-                <span className={`dot ${isEngineActive ? "dot-green" : "dot-muted"}`} />
-                <span>{p.name}</span>
-              </button>
-            );
-          })}
-        </nav>
+        {auth.authenticated && (
+          <nav className="paradigm-strip paradigm-strip-desktop" aria-label="视频制作范式">
+            {paradigms.map((p) => {
+              const isEngineActive = p.status === "active";
+              const isSelected = selectedParadigm === p.code;
+              return (
+                <button
+                  key={p.code}
+                  className={`paradigm-pill ${isEngineActive ? "active-engine" : ""} ${
+                    isSelected ? "selected" : ""
+                  }`}
+                  onClick={() => onSelectParadigm(p.code)}
+                  title={`${p.name} — ${p.llm_role} (${p.layer})`}
+                >
+                  <span className={`dot ${isEngineActive ? "dot-green" : "dot-muted"}`} />
+                  <span>{p.name}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
 
         <div className="topbar-right">
           {auth.authenticated ? (
@@ -114,25 +116,27 @@ export const ParadigmBar: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Mobile horizontal scrollable paradigm strip */}
-      <nav className="paradigm-strip paradigm-strip-mobile" aria-label="视频制作范式">
-        {paradigms.map((p) => {
-          const isEngineActive = p.status === "active";
-          const isSelected = selectedParadigm === p.code;
-          return (
-            <button
-              key={p.code}
-              className={`paradigm-pill ${isEngineActive ? "active-engine" : ""} ${
-                isSelected ? "selected" : ""
-              }`}
-              onClick={() => onSelectParadigm(p.code)}
-            >
-              <span className={`dot ${isEngineActive ? "dot-green" : "dot-muted"}`} />
-              <span>{p.name}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Mobile horizontal scrollable paradigm strip (authenticated only) */}
+      {auth.authenticated && (
+        <nav className="paradigm-strip paradigm-strip-mobile" aria-label="视频制作范式">
+          {paradigms.map((p) => {
+            const isEngineActive = p.status === "active";
+            const isSelected = selectedParadigm === p.code;
+            return (
+              <button
+                key={p.code}
+                className={`paradigm-pill ${isEngineActive ? "active-engine" : ""} ${
+                  isSelected ? "selected" : ""
+                }`}
+                onClick={() => onSelectParadigm(p.code)}
+              >
+                <span className={`dot ${isEngineActive ? "dot-green" : "dot-muted"}`} />
+                <span>{p.name}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </header>
   );
 };
