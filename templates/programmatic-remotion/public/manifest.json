@@ -1,0 +1,19 @@
+{
+  "fps": 30,
+  "width": 1920,
+  "height": 1080,
+  "totalDurationSec": 5.0,
+  "totalDurationInFrames": 150,
+  "scenes": [
+    {
+      "id": "scene_01",
+      "title": "帧级精确的代码视频引擎",
+      "narration": "欢迎使用 Reelduct 代码程序化视频引擎，所有画面与图表由代码精准驱动。",
+      "audioSrc": "",
+      "audioDurationSec": 4.6,
+      "pauseAfterSec": 0.4,
+      "startFrame": 0,
+      "durationInFrames": 150
+    }
+  ]
+}
