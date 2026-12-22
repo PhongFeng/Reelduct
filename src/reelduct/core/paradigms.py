@@ -1,4 +1,4 @@
-"""Registry of Reelduct's 6 video production paradigms."""
+"""Registry of Reelduct's 6 video production paradigms (active paradigm first)."""
 from __future__ import annotations
 
 from typing import Literal
@@ -25,6 +25,21 @@ class ParadigmSpec(BaseModel):
 PARADIGMS: list[ParadigmSpec] = [
     ParadigmSpec(
         index=1,
+        code="programmatic_code",
+        name="代码程序化视频",
+        name_en="Programmatic Code Video",
+        layer="渲染/表达层",
+        llm_role="程序员",
+        pixel_source="浏览器 / Python / 3D 引擎",
+        strengths="帧级精确、文字图表零幻觉、易修改且便宜",
+        limitations="做不了写实真人与自然复杂材质",
+        best_for="科普动画、产品 Demo、数据/图文视频",
+        status="active",
+        stack=["Agent CLI", "Remotion", "React", "FFmpeg", "Qwen3-TTS"],
+        summary="先由 AI 策划分镜与口语脚本，审批确认后以程序化动画、动态数据图表与语音驱动帧长精准成片，支持多轮自然语言局部迭代。",
+    ),
+    ParadigmSpec(
+        index=2,
         code="native_multimodal",
         name="原生多模态生成",
         name_en="Native Multimodal Generation",
@@ -36,10 +51,10 @@ PARADIGMS: list[ParadigmSpec] = [
         best_for="广告短片、影视概念、创意素材",
         status="planned",
         stack=["DiT Video Models", "Audio-Video Joint Diffusion"],
-        summary="端到端潜空间音画联合生成引擎扩展槽，适合高写实度与概念创意镜头。",
+        summary="端到端潜空间音画联合生成能力，面向高写实质感、影视概念与创意视觉镜头。",
     ),
     ParadigmSpec(
-        index=2,
+        index=3,
         code="world_model",
         name="世界模型",
         name_en="World Models",
@@ -51,10 +66,10 @@ PARADIGMS: list[ParadigmSpec] = [
         best_for="游戏原型、具身智能训练、交互体验",
         status="planned",
         stack=["Interactive World Simulator", "3DGS / Neural Physics"],
-        summary="具备空间一致性与交互物理规律的世界仿真引擎扩展槽。",
+        summary="具备物理一致性与空间持久性的实时交互仿真引擎，服务于三维空间叙事与交互原型。",
     ),
     ParadigmSpec(
-        index=3,
+        index=4,
         code="video_editing",
         name="视频编辑/增强",
         name_en="Video Editing & Enhancement",
@@ -66,22 +81,7 @@ PARADIGMS: list[ParadigmSpec] = [
         best_for="影视后期、重打光、去杂物、二创",
         status="planned",
         stack=["V2V Relighting", "Inpainting", "Super-Resolution"],
-        summary="面向实拍与已有素材的条件化重绘、重打光与视觉增强管线扩展槽。",
-    ),
-    ParadigmSpec(
-        index=4,
-        code="programmatic_code",
-        name="代码程序化视频",
-        name_en="Programmatic Code Video",
-        layer="渲染/表达层",
-        llm_role="程序员",
-        pixel_source="浏览器 / Python / 3D 引擎",
-        strengths="帧级精确、文字图表零幻觉、易修改且便宜",
-        limitations="做不了写实真人与自然复杂材质",
-        best_for="科普动画、产品 Demo、数据/图文视频",
-        status="active",
-        stack=["Codex CLI", "Remotion", "React", "FFmpeg", "Local Qwen3-TTS (MLX)"],
-        summary="v1 核心生产引擎：Agent 驱动算力节点上的 Codex CLI 编写 Remotion/React 场景，结合本地 Qwen3-TTS 语音驱动精确帧长与 FFmpeg 成片封装，支持多轮对话精准迭代。",
+        summary="面向实拍素材的条件化重绘、重打光、去杂物与画质增强后期管线。",
     ),
     ParadigmSpec(
         index=5,
@@ -96,7 +96,7 @@ PARADIGMS: list[ParadigmSpec] = [
         best_for="批量化内容生产、端到端自动成片",
         status="planned",
         stack=["Multi-Engine Router", "Timeline Composer", "MCP Tools"],
-        summary="上层导演中枢扩展槽，将跨范式调度 1/2/3/4/6 引擎合成完整长视频。",
+        summary="上层导演与调度中枢，自动编排多种生成引擎与非线性剪辑器交付完整长视频。",
     ),
     ParadigmSpec(
         index=6,
@@ -111,7 +111,7 @@ PARADIGMS: list[ParadigmSpec] = [
         best_for="口播、带货、新闻播报、多语种译制",
         status="planned",
         stack=["Audio-Driven LipSync", "Identity-Locked Avatar", "Qwen3-TTS"],
-        summary="高一致人物形象与口型/表情驱动引擎扩展槽，适合口播与多语种译制。",
+        summary="人物身份高度一致的音画与姿态驱动引擎，服务于知识口播、产品讲解与多语种译制。",
     ),
 ]
 

@@ -33,7 +33,7 @@ export const LoginModal: React.FC<Props> = ({ onClose, onSuccess }) => {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700 }}>
             <Lock size={16} color="var(--accent)" />
-            管理员控制台登录
+            登录 Reelduct
           </div>
           <button type="button" className="btn btn-ghost" onClick={onClose}>
             <X size={16} />
@@ -41,7 +41,7 @@ export const LoginModal: React.FC<Props> = ({ onClose, onSuccess }) => {
         </div>
 
         <p style={{ margin: 0, fontSize: 12.5, color: "var(--muted)", lineHeight: 1.55 }}>
-          登录后可远程控制 Mac mini 上的 Reelduct Agent 与 Codex CLI 生成、迭代并发布视频。
+          登录后进入 Reelduct 制片工作台，策划并审批视频脚本、渲染成片与管理公开作品。
         </p>
 
         {error && <div className="error-banner">{error}</div>}

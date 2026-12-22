@@ -1,16 +1,108 @@
-"""Prompt builders for driving Codex CLI in Programmatic Code Video workspaces."""
+"""Prompt builders for two-stage Programmatic Code Video workflow (script approval -> render)."""
 from __future__ import annotations
 
 from reelduct.core.models import ASPECT_RATIOS
 from reelduct.core.protocol import RunDispatchMessage
 
 
-def build_codex_prompt(dispatch: RunDispatchMessage, evolution_section: str) -> str:
+def build_script_prompt(dispatch: RunDispatchMessage, evolution_section: str) -> str:
+    opts = dispatch.options
+    spec = ASPECT_RATIOS[opts.aspect_ratio]
+    action_desc = (
+        "请根据用户的最新修改意见，调整当前工作区里的 `storyboard.json` 分镜脚本。"
+        if dispatch.is_followup
+        else "请根据用户的制片需求，在当前工作区策划并编写高质量的视频分镜脚本 `storyboard.json`。"
+    )
+
+    return f"""你是 Reelduct 制片系统的首席编导（代码程序化视频 · 阶段 1：脚本与分镜策划）。
+{action_desc}
+
+## 用户需求 / 修改意见
+{dispatch.prompt}
+
+## 当前画幅与配音设定
+- 画幅分辨率：{spec.width}x{spec.height}（{opts.aspect_ratio}，{opts.fps} fps）
+- 默认配音音色：`{opts.voice}`（语言 `{opts.language}`）
+- 默认语音情绪：`{opts.voice_instruct}`
+- **时长策略**：不人为限制或凑时长！请完全根据主题的信息密度和叙事节奏自然安排幕数（通常 3~6 幕），让每一句口语旁白清晰精炼、有信息量，最终成片时长将在审批后的渲染阶段由真实配音自然决定。
+
+## 必须写入 `storyboard.json` 的标准结构
+```json
+{{
+  "title": "视频主标题（简洁有吸引力）",
+  "subtitle": "副标题或专题标签",
+  "theme": {{
+    "bg": "#070b14",
+    "surface": "#111827",
+    "accent": "#5348eb",
+    "secondary": "#10b981",
+    "text": "#f8fafc",
+    "muted": "#94a3b8"
+  }},
+  "scenes": [
+    {{
+      "id": "scene_01",
+      "title": "第 1 幕标题",
+      "narration": "自然流畅的中文口语旁白（避免书面僵硬腔）",
+      "visual_plan": "这一幕的画面布局、核心动态图形（架构图/数据曲线/指标卡片/代码演示等）和转场设想",
+      "voice": "{opts.voice}",
+      "language": "{opts.language}",
+      "instruct": "{opts.voice_instruct}",
+      "pauseAfterSec": 0.4,
+      "bullets": [],
+      "metrics": [],
+      "bars": [],
+      "steps": []
+    }}
+  ]
+}}
+```
+
+{evolution_section}
+
+## 本阶段严格边界（务必遵守）
+1. **本阶段仅输出和校验 `storyboard.json`，等待导演审批！**
+2. **严禁**在本阶段运行 `node scripts/tts.mjs`、`node scripts/build_video.mjs` 或修改 `src/Video.tsx`（避免在审批前浪费语音与视频渲染时间）。
+3. 写完 `storyboard.json` 后，请用 `node -e "JSON.parse(require('fs').readFileSync('storyboard.json','utf8'))"` 校验 JSON 合法，确保 `scenes` 为非空数组且每幕均含 `title`、`narration` 和 `visual_plan`。
+4. 最后用简洁中文向导演汇报：共规划了几幕、核心叙事结构与每幕亮点（不要输出本地文件路径链接）。
+"""
+
+
+def build_render_prompt(dispatch: RunDispatchMessage, evolution_section: str) -> str:
     opts = dispatch.options
     spec = ASPECT_RATIOS[opts.aspect_ratio]
 
-    if dispatch.is_followup and dispatch.codex_thread_id:
-        return f"""你是 Reelduct 制片系统的首席代码视频工程师（Remotion + React + FFmpeg + 本地 Qwen3-TTS）。
+    if dispatch.approved_storyboard is not None:
+        return f"""你是 Reelduct 制片系统的首席代码视频工程师（阶段 2：按已审批脚本制作成片）。
+导演已经审批并锁定了当前工作区的 `storyboard.json`！请严格忠实执行已审批的分镜脚本，合成语音、编写高质感 Remotion React 视觉场景并渲染封装最终视频。
+
+## 导演附加说明
+{dispatch.prompt}
+
+## 目标规格（已同步至 project.config.json）
+- 分辨率与帧率：{spec.width}x{spec.height}（{opts.aspect_ratio}），{opts.fps} fps
+- 默认音色：`{opts.voice}`（语言 `{opts.language}`），语气：`{opts.voice_instruct}`
+- **自然时长**：严格由已审批 `storyboard.json` 的真实 Qwen3-TTS 语音时长 + 幕间自然停顿决定，严禁擅自增删台词或硬凑固定秒数。
+
+## 工作区工具链与文件约定
+- `storyboard.json`：**已由导演审批锁定**，请勿篡改已批准的 `title` 与 `narration` 文案。
+- `node scripts/tts.mjs`：读取 `storyboard.json`，调用本地 Qwen3-TTS 为每幕合成配音至 `public/audio/<id>.wav`，用 `ffprobe` 测量精确时长并输出 `public/manifest.json`。
+- `src/components/Primitives.tsx`：预置基础动效积木（`StudioCanvas`, `SceneHeader`, `SubtitleBar`, `MetricGrid`, `ProgressBarChart`, `FlowDiagram`, `CodeWindow`），你可以直接复用并结合每幕 `visual_plan` 编写专属定制 React/SVG 动效组件。
+- `src/Root.tsx`：自动读取 `public/manifest.json` 确定分辨率、帧率与总帧数。
+- `src/Video.tsx`：核心视频组件。每幕内使用 Remotion `<Audio src={{staticFile(scene.audioSrc)}} />` 播放该幕配音，确保动效全部由 `useCurrentFrame()` + `spring()` / `interpolate()` 驱动（禁用 CSS `transition`/`@keyframes`），严禁依赖外网图片或外网字体（使用 `'PingFang SC', 'Hiragino Sans GB', sans-serif`）。
+- `node scripts/build_video.mjs`：依次运行 `tsc --noEmit` -> `remotion render` -> `ffmpeg` 响度归一与 `faststart` 封装为 `out/final.mp4` -> 抽取 `out/poster.jpg`。
+
+{evolution_section}
+
+## 严格执行步骤
+1. 阅读已锁定的 `storyboard.json`，先运行 `node scripts/tts.mjs` 生成真实配音与精确帧长 `public/manifest.json`。
+2. 依据每幕的 `visual_plan`、数据结构与 `manifest.json` 帧数，精心编写 `src/Video.tsx`（可拆分 `src/scenes/*.tsx`），确保适配 `{opts.aspect_ratio}` 且画面精致、文字不重叠不裁切。
+3. 运行 `node scripts/build_video.mjs` 直到退出码为 0，确认 `out/final.mp4` 与 `out/poster.jpg` 均生成无误。
+4. 最后用 2~3 句简洁中文总结视觉呈现亮点与自然成片时长（不要输出本地文件路径链接或构建退出码等工程调试词）。
+"""
+
+    # Direct post-render visual/script iteration on an already rendered project
+    return f"""你是 Reelduct 制片系统的首席代码视频工程师。
 用户对当前已存在的视频工程提出了新一轮迭代修改要求，请在当前工作区直接修改并重新渲染成片。
 
 ## 本轮用户修改指令
@@ -18,79 +110,32 @@ def build_codex_prompt(dispatch: RunDispatchMessage, evolution_section: str) -> 
 
 ## 当前生效参数（已同步写入 project.config.json）
 - 目标分辨率：{spec.width}x{spec.height}（{opts.aspect_ratio}，{opts.fps} fps）
-- 语音音色：`{opts.voice}`（语言 `{opts.language}`）
-- 语音风格指令：`{opts.voice_instruct}`
-- 参考时长：约 {opts.target_duration_sec} 秒
+- 语音音色：`{opts.voice}`（语言 `{opts.language}`），语气：`{opts.voice_instruct}`
+- **自然时长**：完全依据脚本与真实配音时长自然确定，不强行凑秒数。
 
 {evolution_section}
 
 ## 必须执行的验证步骤
-1. 若修改了旁白文案、音色或分镜结构，先更新 `storyboard.json` 并运行 `node scripts/tts.mjs`（未改动的句子会自动命中本地缓存，秒级完成）。
+1. 若修改了旁白文案、音色或分镜结构，先更新 `storyboard.json` 并运行 `node scripts/tts.mjs`（未改动的句子自动命中本地语音缓存）。
 2. 更新 `src/Video.tsx`（及自定义场景组件），确保视觉动效、字幕与 `public/manifest.json` 帧长完全对齐。
-3. 运行 `node scripts/build_video.mjs` 完成 TypeScript 检查、Remotion 渲染、FFmpeg 响度归一（`-16 LUFS` + `faststart`）和封面提取，确认 `out/final.mp4` 和 `out/poster.jpg` 均生成且退出码为 0。
-4. 最后用简洁中文总结本次修改要点与成片时长。
-"""
-
-    return f"""你是 Reelduct 制片系统的首席导演兼代码视频工程师（范式 4：代码程序化视频 · Remotion + React + FFmpeg + 本地 Qwen3-TTS）。
-请在当前工作区完成一条高质感、广播级信息可视化代码视频的完整制作与渲染。
-
-## 用户制片需求
-{dispatch.prompt}
-
-## 目标规格（已写入 project.config.json）
-- 分辨率与帧率：{spec.width}x{spec.height}（{opts.aspect_ratio}），{opts.fps} fps
-- 目标总时长：约 {opts.target_duration_sec} 秒（允许根据真实配音自然浮动 ±25%）
-- 本地 Qwen3-TTS 音色：`{opts.voice}`（语言 `{opts.language}`）
-- 默认语音情绪指令：`{opts.voice_instruct}`
-
-## 当前工作区工具链与文件约定
-- `project.config.json`：当前视频宽高、帧率、默认音色与情绪参数。
-- `storyboard.json`：分镜与旁白清单，结构如下：
-  ```json
-  {{
-    "title": "视频主标题",
-    "subtitle": "副标题或来源标签",
-    "theme": {{ "accent": "#38bdf8", "secondary": "#10b981", "bg": "#070b14" }},
-    "scenes": [
-      {{
-        "id": "scene_01",
-        "title": "幕标题",
-        "narration": "这一幕的口语旁白（中文清晰自然，每幕约 25-45 字）",
-        "voice": "{opts.voice}",
-        "language": "{opts.language}",
-        "instruct": "{opts.voice_instruct}",
-        "pauseAfterSec": 0.4,
-        "visual": {{}}
-      }}
-    ]
-  }}
-  ```
-- `node scripts/tts.mjs`：读取 `storyboard.json`，调用本机 `REELDUCT_TTS_URL`（本地 MLX Qwen3-TTS）为每幕合成配音到 `public/audio/<id>.wav`，用 `ffprobe` 测量精确时长，并自动写出 `public/manifest.json`（含 `totalDurationInFrames` 和每幕精确 `startFrame` / `durationInFrames` / `audioSrc`）。
-- `src/components/Primitives.tsx`：已预置暗色制片风通用视觉积木（`StudioCanvas`, `SceneHeader`, `SubtitleBar`, `MetricGrid`, `ProgressBarChart`, `FlowDiagram`, `CodeWindow`），你可以直接复用并按主题编写专属 React/SVG 动效组件！
-- `src/Root.tsx`：已自动读取 `public/manifest.json` 决定总帧数和分辨率，通常无需修改。
-- `src/Video.tsx`：核心视频组件。请针对本条主题深度定制每一幕的动态图形、数据动画、架构连线、高亮卡片与底部字幕，避免平淡文字堆砌；每幕内使用 Remotion `<Audio src={{staticFile(scene.audioSrc)}} />` 播放该幕配音（注意音频文件位于 `public/audio/...`，`staticFile` 传入相对 `public/` 的路径如 `"audio/scene_01.wav"`）。
-- `node scripts/build_video.mjs`：依次运行 `npx tsc --noEmit` -> `npx remotion render ReelductVideo out/raw.mp4` -> `ffmpeg` 响度归一与 `faststart` 封装为 `out/final.mp4` -> 抽取 `out/poster.jpg` 与 `out/qc.json`。
-
-{evolution_section}
-
-## 严格执行流程（必须全部跑通才可结束）
-1. 设计 3~5 幕结构清晰、节奏紧凑的分镜与高质量中文旁白，写入 `storyboard.json`。
-2. 运行 `node scripts/tts.mjs`，确认所有音频合成成功并生成 `public/manifest.json`。
-3. 编写/定制 `src/Video.tsx`（可新建 `src/scenes/*.tsx`），确保：
-   - 严禁依赖外网图片或外网 Google Fonts（全部用本地 SVG、React CSS 与系统字体 `'PingFang SC', 'Hiragino Sans GB', sans-serif`）；
-   - 所有动效均基于 `useCurrentFrame()` + `spring()` / `interpolate()`，禁止 CSS `transition`/`@keyframes` 造成渲染闪烁；
-   - 适配 `{opts.aspect_ratio}` 布局，文字不重叠、不裁切。
-4. 运行 `node scripts/build_video.mjs` 直到退出码为 0，确认 `out/final.mp4` 与 `out/poster.jpg` 生成无误；若报错请自行修复代码并重跑。
-5. 完成后用简洁中文汇报：总幕数、成片时长、视觉亮点与主要文件改动。
+3. 运行 `node scripts/build_video.mjs` 完成 TypeScript 检查、Remotion 渲染、FFmpeg 后处理与封面提取，确认 `out/final.mp4` 和 `out/poster.jpg` 均生成且退出码为 0。
+4. 最后用 2~3 句简洁中文总结本次视觉与内容更新要点（不要输出本地文件路径链接或构建退出码等内部调试信息）。
 """
 
 
-def build_repair_prompt(error_detail: str) -> str:
+def build_repair_prompt(error_detail: str, *, mode: str = "render") -> str:
+    if mode == "script":
+        return f"""上一轮未能成功生成合法的 `storyboard.json`，检测到以下问题，请立即修复并写入完整有效的 `storyboard.json`（无需渲染视频）：
+
+```
+{error_detail[:2000]}
+```
+"""
     return f"""上一轮执行后，自动化质量门禁（`build_video.mjs` / `ffprobe`）检测到以下问题，请立即修复并重新运行 `node scripts/build_video.mjs` 直到生成合规的 `out/final.mp4` 和 `out/poster.jpg`：
 
 ```
 {error_detail[:2500]}
 ```
 
-修复完成后请简短说明根因与修复方式。
+修复完成后请简短说明更新要点。
 """

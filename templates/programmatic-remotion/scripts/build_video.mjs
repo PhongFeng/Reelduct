@@ -69,8 +69,14 @@ const probeRaw = JSON.parse(
     encoding: "utf-8",
   })
 );
+const vStream = (probeRaw.streams || []).find((s) => s.codec_type === "video");
 const hasAudio = (probeRaw.streams || []).some((s) => s.codec_type === "audio");
 const durationSec = Number.parseFloat(probeRaw.format?.duration || "0") || 0;
+const needsPixFmtFix = vStream && vStream.pix_fmt && vStream.pix_fmt !== "yuv420p";
+
+const videoArgs = needsPixFmtFix
+  ? ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", "tv", "-crf", "18", "-preset", "veryfast"]
+  : ["-c:v", "copy"];
 
 // 5. FFmpeg mastering: loudness normalize audio to -16 LUFS + faststart for instant browser streaming
 if (hasAudio) {
@@ -78,8 +84,7 @@ if (hasAudio) {
     "-y",
     "-i",
     rawMp4,
-    "-c:v",
-    "copy",
+    ...videoArgs,
     "-af",
     "loudnorm=I=-16:TP=-1.5:LRA=11",
     "-c:a",
@@ -97,8 +102,7 @@ if (hasAudio) {
     "-y",
     "-i",
     rawMp4,
-    "-c:v",
-    "copy",
+    ...videoArgs,
     "-movflags",
     "+faststart",
     finalMp4,

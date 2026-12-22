@@ -91,6 +91,26 @@ export interface Artifact {
   source_url: string | null;
 }
 
+export interface StoryboardScene {
+  id: string;
+  title: string;
+  narration: string;
+  visual_plan?: string;
+  voice?: string;
+  language?: string;
+  instruct?: string;
+  pauseAfterSec?: number;
+  [key: string]: unknown;
+}
+
+export interface StoryboardDoc {
+  title?: string;
+  subtitle?: string;
+  theme?: Record<string, string>;
+  scenes: StoryboardScene[];
+  [key: string]: unknown;
+}
+
 export interface ProjectSummary {
   id: string;
   title: string;
@@ -104,6 +124,10 @@ export interface ProjectSummary {
   reasoning_effort?: "low" | "medium" | "high";
   codex_thread_id: string | null;
   agy_conversation_id?: string | null;
+  draft_storyboard?: StoryboardDoc | null;
+  script_approved?: boolean;
+  public_summary?: string;
+  public_tag?: string;
   published: boolean;
   status: string;
   latest_run_id: string | null;
@@ -126,6 +150,7 @@ export interface RunRecord {
   id: string;
   project_id: string;
   paradigm: string;
+  mode?: "script" | "render";
   prompt: string;
   is_followup: boolean;
   options: Record<string, unknown>;
@@ -173,9 +198,11 @@ export interface ShowcaseItem {
   paradigm: string;
   aspect_ratio: string;
   voice: string;
+  tag?: string;
   cli_backend?: string;
   model_used?: string;
   summary: string;
+  scenes?: Array<{ title: string; narration: string }>;
   version: number;
   duration_sec: number;
   width: number;
@@ -198,7 +225,7 @@ export interface ProjectDetail {
   runs: RunRecord[];
   artifacts: Artifact[];
   latest_events: RunEvent[];
-  latest_storyboard: Record<string, unknown> | null;
+  latest_storyboard: StoryboardDoc | null;
   latest_sources: Record<string, string> | null;
   latest_qc: Record<string, unknown> | null;
 }
@@ -210,6 +237,16 @@ export interface StudioBootstrap {
   nodes: ComputeNode[];
   projects: ProjectSummary[];
   evolution_rules: EvolutionRule[];
+}
+
+export interface RunOptionsPayload {
+  aspect_ratio: "16:9" | "9:16" | "3:4";
+  voice: string;
+  language: string;
+  voice_instruct: string;
+  cli_backend: "codex" | "antigravity";
+  model: string;
+  reasoning_effort: "low" | "medium" | "high";
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -252,16 +289,8 @@ export const api = {
     title?: string;
     prompt: string;
     paradigm: string;
-    options: {
-      aspect_ratio: "16:9" | "9:16" | "3:4";
-      voice: string;
-      language: string;
-      voice_instruct: string;
-      target_duration_sec: number;
-      cli_backend: "codex" | "antigravity";
-      model: string;
-      reasoning_effort: "low" | "medium" | "high";
-    };
+    mode?: "script" | "render";
+    options: RunOptionsPayload;
   }) =>
     apiFetch<{ project: ProjectSummary; run: RunRecord; message: ChatMessage }>("/api/studio/projects", {
       method: "POST",
@@ -271,16 +300,8 @@ export const api = {
     projectId: string,
     payload: {
       prompt: string;
-      options?: {
-        aspect_ratio: "16:9" | "9:16" | "3:4";
-        voice: string;
-        language: string;
-        voice_instruct: string;
-        target_duration_sec: number;
-        cli_backend: "codex" | "antigravity";
-        model: string;
-        reasoning_effort: "low" | "medium" | "high";
-      };
+      mode?: "script" | "render";
+      options?: RunOptionsPayload;
     }
   ) =>
     apiFetch<{ project: ProjectSummary; run: RunRecord; message: ChatMessage }>(
@@ -290,7 +311,29 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
-  updateProject: (projectId: string, payload: { title?: string; published?: boolean }) =>
+  saveScript: (projectId: string, storyboard: StoryboardDoc) =>
+    apiFetch<{ project: ProjectSummary; latest_storyboard: StoryboardDoc }>(
+      `/api/studio/projects/${projectId}/script`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ storyboard }),
+      }
+    ),
+  approveScript: (
+    projectId: string,
+    payload: { storyboard?: StoryboardDoc; note?: string; options?: RunOptionsPayload }
+  ) =>
+    apiFetch<{ project: ProjectSummary; run: RunRecord; message: ChatMessage }>(
+      `/api/studio/projects/${projectId}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  updateProject: (
+    projectId: string,
+    payload: { title?: string; published?: boolean; public_summary?: string; public_tag?: string }
+  ) =>
     apiFetch<{ project: ProjectSummary }>(`/api/studio/projects/${projectId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),

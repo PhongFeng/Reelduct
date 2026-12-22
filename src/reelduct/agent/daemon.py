@@ -396,12 +396,29 @@ class ReelductAgentDaemon:
 
             result = await engine.execute(dispatch, emit, cancel_event)
 
+            if result.mode == "script":
+                done = RunCompletedMessage(
+                    run_id=run_id,
+                    project_id=project_id,
+                    mode="script",
+                    codex_thread_id=result.codex_thread_id,
+                    agy_conversation_id=result.agy_conversation_id,
+                    cli_backend=result.cli_backend,
+                    model_used=result.model_used,
+                    assistant_summary=result.assistant_summary,
+                    storyboard=result.storyboard,
+                    learned_lesson=result.learned_lesson,
+                )
+                await self._send(done.model_dump_json())
+                return
+
             await emit("uploading", "upload", "上传成片与资产", "正在将 MP4、封面、分镜与代码快照回传云端...", 0.96, None)
             artifact_id = await self._upload_artifacts(dispatch, result)
 
             done = RunCompletedMessage(
                 run_id=run_id,
                 project_id=project_id,
+                mode="render",
                 codex_thread_id=result.codex_thread_id,
                 agy_conversation_id=result.agy_conversation_id,
                 cli_backend=result.cli_backend,
@@ -409,7 +426,8 @@ class ReelductAgentDaemon:
                 assistant_summary=result.assistant_summary,
                 qc=result.qc,
                 artifact_id=artifact_id,
-                duration_sec=result.qc.duration_sec,
+                duration_sec=result.qc.duration_sec if result.qc else 0.0,
+                storyboard=result.storyboard,
                 learned_lesson=result.learned_lesson,
             )
             await self._send(done.model_dump_json())

@@ -36,6 +36,7 @@ async def public_paradigms() -> dict[str, object]:
 @router.get("/api/public/showcase")
 async def public_showcase(request: Request) -> dict[str, object]:
     db = request.app.state.db
+    storage = request.app.state.storage
     published = db.list_published_projects(limit=40)
     items = []
     for proj in published:
@@ -43,6 +44,17 @@ async def public_showcase(request: Request) -> dict[str, object]:
         if not art:
             continue
         run = db.get_run(art["run_id"])
+        sb = proj.get("draft_storyboard") or storage.read_json(proj["id"], art["run_id"], "storyboard.json")
+        scenes_preview = []
+        if isinstance(sb, dict) and isinstance(sb.get("scenes"), list):
+            for sc in sb["scenes"][:12]:
+                if isinstance(sc, dict):
+                    scenes_preview.append(
+                        {
+                            "title": str(sc.get("title") or ""),
+                            "narration": str(sc.get("narration") or ""),
+                        }
+                    )
         items.append(
             {
                 "id": proj["id"],
@@ -50,9 +62,11 @@ async def public_showcase(request: Request) -> dict[str, object]:
                 "paradigm": proj["paradigm"],
                 "aspect_ratio": proj["aspect_ratio"],
                 "voice": proj["voice"],
+                "tag": proj.get("public_tag") or "产品演示",
                 "cli_backend": (run.get("cli_backend") if run else "") or proj.get("cli_backend") or "codex",
                 "model_used": (run.get("model_used") if run else "") or proj.get("model") or "",
-                "summary": (run.get("assistant_summary") if run else "") or "",
+                "summary": proj.get("public_summary") or (run.get("assistant_summary") if run else "") or "",
+                "scenes": scenes_preview,
                 "version": art["version"],
                 "duration_sec": art["duration_sec"],
                 "width": art["width"],

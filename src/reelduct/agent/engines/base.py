@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from reelduct.core.models import QCReport
+from reelduct.core.models import QCReport, RunMode
 from reelduct.core.protocol import RunDispatchMessage
 
 EmitFn = Callable[[str, str, str, str, float | None, dict[str, Any] | None], Awaitable[None]]
@@ -15,13 +15,15 @@ EmitFn = Callable[[str, str, str, str, float | None, dict[str, Any] | None], Awa
 
 @dataclass
 class EngineResult:
-    video_path: Path
-    poster_path: Path | None
-    qc_path: Path | None
-    storyboard_path: Path | None
-    source_bundle_path: Path | None
-    qc: QCReport
-    assistant_summary: str
+    mode: RunMode = "render"
+    video_path: Path | None = None
+    poster_path: Path | None = None
+    qc_path: Path | None = None
+    storyboard_path: Path | None = None
+    source_bundle_path: Path | None = None
+    qc: QCReport | None = None
+    storyboard: dict[str, Any] | None = None
+    assistant_summary: str = ""
     codex_thread_id: str | None = None
     agy_conversation_id: str | None = None
     cli_backend: str = "codex"
@@ -40,4 +42,4 @@ class VideoEngine(ABC):
         emit: EmitFn,
         cancel_event: asyncio.Event,
     ) -> EngineResult:
-        """Execute a production run and return local artifact paths + QC."""
+        """Execute a production run and return local artifact paths or approved script."""

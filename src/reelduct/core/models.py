@@ -9,10 +9,12 @@ from pydantic import BaseModel, Field
 AspectRatio = Literal["16:9", "9:16", "3:4"]
 CliBackend = Literal["codex", "antigravity"]
 ReasoningEffort = Literal["low", "medium", "high"]
+RunMode = Literal["script", "render"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 RunStage = Literal[
     "queued",
     "preparing",
+    "scripting",
     "codex",
     "tts",
     "rendering",
@@ -81,7 +83,7 @@ class GenerationOptions(BaseModel):
     voice: str = "Vivian"
     language: str = "Chinese"
     voice_instruct: str = "清晰自然、节奏明快且有重点强调的科技解说语气"
-    target_duration_sec: int = Field(default=25, ge=8, le=180)
+    target_duration_sec: int | None = None
     style_hint: str = ""
     cli_backend: CliBackend = "codex"
     model: str = ""

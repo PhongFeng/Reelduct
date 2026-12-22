@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from reelduct.core.models import GenerationOptions, NodeCapabilities, QCReport, RunStage
+from reelduct.core.models import GenerationOptions, NodeCapabilities, QCReport, RunMode, RunStage
 
 
 class NodeHelloMessage(BaseModel):
@@ -45,14 +45,16 @@ class RunCompletedMessage(BaseModel):
     type: Literal["run.completed"] = "run.completed"
     run_id: str
     project_id: str
+    mode: RunMode = "render"
     codex_thread_id: str | None = None
     agy_conversation_id: str | None = None
     cli_backend: str = "codex"
     model_used: str = ""
     assistant_summary: str = ""
-    qc: QCReport
-    artifact_id: str
+    qc: QCReport | None = None
+    artifact_id: str | None = None
     duration_sec: float = 0.0
+    storyboard: dict[str, Any] | None = None
     learned_lesson: dict[str, str] | None = None
 
 
@@ -87,10 +89,12 @@ class RunDispatchMessage(BaseModel):
     project_id: str
     project_title: str
     paradigm: str = "programmatic_code"
+    mode: RunMode = "render"
     prompt: str
     is_followup: bool = False
     codex_thread_id: str | None = None
     agy_conversation_id: str | None = None
+    approved_storyboard: dict[str, Any] | None = None
     options: GenerationOptions = Field(default_factory=GenerationOptions)
     evolution_rules: list[dict[str, Any]] = Field(default_factory=list)
     conversation_context: list[dict[str, str]] = Field(default_factory=list)

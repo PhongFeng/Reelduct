@@ -200,6 +200,8 @@ class NodeHub:
             conn = self._nodes.get(node_id)
             if conn and conn.busy_run_id == msg.run_id:
                 conn.busy_run_id = None
+
+            is_script = msg.mode == "script"
             self.db.update_run(
                 msg.run_id,
                 status="succeeded",
@@ -209,24 +211,41 @@ class NodeHub:
                 model_used=msg.model_used or "",
                 codex_thread_id=msg.codex_thread_id,
                 assistant_summary=msg.assistant_summary,
-                qc=msg.qc.model_dump(),
+                qc=msg.qc.model_dump() if msg.qc else {},
                 artifact_id=msg.artifact_id,
                 finished_at=utc_now(),
             )
             proj_updates: dict[str, Any] = {
-                "status": "ready",
+                "status": "script_review" if is_script else "ready",
                 "latest_run_id": msg.run_id,
-                "latest_artifact_id": msg.artifact_id,
                 "cli_backend": msg.cli_backend or "codex",
             }
+            if msg.artifact_id:
+                proj_updates["latest_artifact_id"] = msg.artifact_id
             if msg.model_used:
                 proj_updates["model"] = msg.model_used
             if msg.codex_thread_id:
                 proj_updates["codex_thread_id"] = msg.codex_thread_id
             if msg.agy_conversation_id:
                 proj_updates["agy_conversation_id"] = msg.agy_conversation_id
+            if msg.storyboard is not None:
+                proj_updates["draft_storyboard"] = msg.storyboard
+            if is_script:
+                proj_updates["script_approved"] = False
+            else:
+                proj_updates["script_approved"] = True
             self.db.update_project(msg.project_id, **proj_updates)
-            summary_text = msg.assistant_summary.strip() or f"视频生成完成（时长 {msg.duration_sec:.1f}s），已通过自动化质量检查并可在线预览。"
+
+            if is_script:
+                scene_cnt = len((msg.storyboard or {}).get("scenes") or [])
+                summary_text = msg.assistant_summary.strip() or (
+                    f"分镜脚本已生成（共 {scene_cnt} 幕）。请在右侧审阅或直接编辑每一幕文案与画面构想，也可以继续发指令微调；确认满意后点击「审批脚本并生成视频」。"
+                )
+                done_title = "分镜脚本就绪 · 待审批"
+            else:
+                summary_text = msg.assistant_summary.strip() or f"视频生成完成（时长 {msg.duration_sec:.1f}s），已通过质量检查并可在线预览。"
+                done_title = "成片交付完成"
+
             self.db.add_message(msg.project_id, role="assistant", content=summary_text, run_id=msg.run_id)
             if msg.learned_lesson and msg.learned_lesson.get("title") and msg.learned_lesson.get("instruction"):
                 self.db.create_evolution_rule(
@@ -239,17 +258,28 @@ class NodeHub:
                 msg.run_id,
                 stage="done",
                 kind="status",
-                title="成片交付完成",
+                title=done_title,
                 detail=summary_text,
                 progress=1.0,
-                meta={"artifact_id": msg.artifact_id, "duration_sec": msg.duration_sec},
+                meta={"mode": msg.mode, "artifact_id": msg.artifact_id, "duration_sec": msg.duration_sec},
             )
             self._publish_run(msg.run_id, {"event": "log", "data": ev})
             self._publish_run(
                 msg.run_id,
-                {"event": "done", "data": {"status": "succeeded", "artifact_id": msg.artifact_id, "summary": summary_text}},
+                {
+                    "event": "done",
+                    "data": {
+                        "status": "succeeded",
+                        "mode": msg.mode,
+                        "artifact_id": msg.artifact_id,
+                        "summary": summary_text,
+                    },
+                },
             )
-            self.publish_studio("project.updated", {"project_id": msg.project_id, "status": "ready", "run_id": msg.run_id})
+            self.publish_studio(
+                "project.updated",
+                {"project_id": msg.project_id, "status": "script_review" if is_script else "ready", "run_id": msg.run_id},
+            )
             await self.try_dispatch()
             return
 
@@ -325,10 +355,12 @@ class NodeHub:
                     project_id=project["id"],
                     project_title=project["title"],
                     paradigm=run["paradigm"],
+                    mode=run.get("mode") or "render",
                     prompt=run["prompt"],
                     is_followup=run["is_followup"],
                     codex_thread_id=run["codex_thread_id"] or project["codex_thread_id"],
                     agy_conversation_id=project.get("agy_conversation_id"),
+                    approved_storyboard=project.get("draft_storyboard") if (run.get("mode") == "render") else None,
                     options=run["options"],
                     evolution_rules=self.db.list_evolution_rules(enabled_only=True),
                     conversation_context=history,

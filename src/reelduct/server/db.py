@@ -184,8 +184,13 @@ class Database:
             ("projects", "model", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "reasoning_effort", "TEXT NOT NULL DEFAULT 'medium'"),
             ("projects", "agy_conversation_id", "TEXT"),
+            ("projects", "draft_storyboard_json", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "script_approved", "INTEGER NOT NULL DEFAULT 0"),
+            ("projects", "public_summary", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "public_tag", "TEXT NOT NULL DEFAULT '产品演示'"),
             ("runs", "cli_backend", "TEXT NOT NULL DEFAULT 'codex'"),
             ("runs", "model_used", "TEXT NOT NULL DEFAULT ''"),
+            ("runs", "mode", "TEXT NOT NULL DEFAULT 'render'"),
         ]
         for table, col, col_def in migrations:
             cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
@@ -355,16 +360,27 @@ class Database:
             "reasoning_effort",
             "codex_thread_id",
             "agy_conversation_id",
+            "draft_storyboard_json",
+            "script_approved",
+            "public_summary",
+            "public_tag",
             "published",
             "status",
             "latest_run_id",
             "latest_artifact_id",
         }
-        updates = {k: v for k, v in fields.items() if k in allowed}
+        updates: dict[str, Any] = {}
+        for k, v in fields.items():
+            if k == "draft_storyboard":
+                updates["draft_storyboard_json"] = json.dumps(v, ensure_ascii=False) if v is not None else ""
+            elif k in allowed:
+                updates[k] = v
         if not updates:
             return self.get_project(project_id)
         if "published" in updates:
             updates["published"] = 1 if updates["published"] else 0
+        if "script_approved" in updates:
+            updates["script_approved"] = 1 if updates["script_approved"] else 0
         updates["updated_at"] = utc_now()
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [project_id]
@@ -382,6 +398,13 @@ class Database:
     @staticmethod
     def _row_to_project(row: sqlite3.Row) -> dict[str, Any]:
         keys = set(row.keys())
+        draft_raw = row["draft_storyboard_json"] if "draft_storyboard_json" in keys else ""
+        draft_obj = None
+        if draft_raw:
+            try:
+                draft_obj = json.loads(draft_raw)
+            except Exception:
+                draft_obj = None
         return {
             "id": row["id"],
             "title": row["title"],
@@ -395,6 +418,10 @@ class Database:
             "reasoning_effort": row["reasoning_effort"] if "reasoning_effort" in keys else "medium",
             "codex_thread_id": row["codex_thread_id"],
             "agy_conversation_id": row["agy_conversation_id"] if "agy_conversation_id" in keys else None,
+            "draft_storyboard": draft_obj,
+            "script_approved": bool(row["script_approved"]) if "script_approved" in keys else False,
+            "public_summary": row["public_summary"] if "public_summary" in keys else "",
+            "public_tag": (row["public_tag"] if "public_tag" in keys else "") or "产品演示",
             "published": bool(row["published"]),
             "status": row["status"],
             "latest_run_id": row["latest_run_id"],
@@ -438,6 +465,7 @@ class Database:
         prompt: str,
         options: dict[str, Any],
         paradigm: str = "programmatic_code",
+        mode: str = "render",
         is_followup: bool = False,
         codex_thread_id: str | None = None,
     ) -> dict[str, Any]:
@@ -449,14 +477,15 @@ class Database:
             self._conn.execute(
                 """
                 INSERT INTO runs
-                (id, project_id, paradigm, prompt, is_followup, options_json, cli_backend, model_used,
+                (id, project_id, paradigm, mode, prompt, is_followup, options_json, cli_backend, model_used,
                  status, stage, progress, codex_thread_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0.0, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0.0, ?, ?)
                 """,
                 (
                     rid,
                     project_id,
                     paradigm,
+                    mode,
                     prompt,
                     1 if is_followup else 0,
                     json.dumps(options, ensure_ascii=False),
@@ -547,6 +576,7 @@ class Database:
             "id": row["id"],
             "project_id": row["project_id"],
             "paradigm": row["paradigm"],
+            "mode": (row["mode"] if "mode" in keys else "") or "render",
             "prompt": row["prompt"],
             "is_followup": bool(row["is_followup"]),
             "options": opts,

@@ -22,7 +22,6 @@ export default function App() {
   });
   const [paradigms, setParadigms] = useState<ParadigmSpec[]>([]);
   const [showcaseItems, setShowcaseItems] = useState<ShowcaseItem[]>([]);
-  const [onlineFallback, setOnlineFallback] = useState(0);
   const [bootstrap, setBootstrap] = useState<StudioBootstrap | null>(null);
   const [viewMode, setViewMode] = useState<"studio" | "showcase">("showcase");
   const [selectedParadigm, setSelectedParadigm] = useState<string>("programmatic_code");
@@ -35,7 +34,6 @@ export default function App() {
     const pub = await api.publicShowcase();
     setParadigms(pub.paradigms);
     setShowcaseItems(pub.items);
-    setOnlineFallback(pub.online_compute_count);
   };
 
   const loadStudio = async () => {
@@ -62,7 +60,6 @@ export default function App() {
     void refreshAll();
   }, []);
 
-  // Poll node status every 12s while authenticated so header badge stays live
   useEffect(() => {
     if (!auth.authenticated) return;
     const timer = window.setInterval(async () => {
@@ -89,7 +86,7 @@ export default function App() {
   if (!ready) {
     return (
       <div className="app-shell" style={{ display: "grid", placeItems: "center", color: "var(--muted)" }}>
-        正在连接 Reelduct Control Plane...
+        正在加载 Reelduct...
       </div>
     );
   }
@@ -104,7 +101,6 @@ export default function App() {
         viewMode={viewMode}
         onChangeView={setViewMode}
         nodes={bootstrap?.nodes || []}
-        onlineCountFallback={onlineFallback}
         onOpenLogin={() => setShowLogin(true)}
         onLogout={async () => {
           await api.logout();
@@ -129,8 +125,8 @@ export default function App() {
           paradigms={paradigms}
           items={showcaseItems}
           authenticated={auth.authenticated}
-          onOpenLogin={() => setShowLogin(true)}
           onEnterStudio={() => setViewMode("studio")}
+          onSelectParadigm={handleSelectParadigm}
         />
       )}
 
@@ -158,9 +154,7 @@ export default function App() {
           <div className="modal-card" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
-                <div style={{ fontWeight: 700, fontSize: 16 }}>
-                  范式 {inspectParadigm.index} · {inspectParadigm.name}
-                </div>
+                <div style={{ fontWeight: 700, fontSize: 16 }}>{inspectParadigm.name}</div>
                 <div style={{ fontSize: 12, color: "var(--muted)" }}>{inspectParadigm.name_en}</div>
               </div>
               <button className="btn btn-ghost" onClick={() => setInspectParadigm(null)}>
@@ -168,15 +162,33 @@ export default function App() {
               </button>
             </div>
             <span className="badge badge-amber" style={{ alignSelf: "flex-start" }}>
-              架构扩展槽（v1 优先交付范式 4：代码程序化视频）
+              演进规划中 · 当前已上线「代码程序化视频」
             </span>
             <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.65 }}>{inspectParadigm.summary}</p>
-            <div className="kv-line"><strong>所属层级：</strong>{inspectParadigm.layer}</div>
-            <div className="kv-line"><strong>大模型角色：</strong>{inspectParadigm.llm_role}</div>
-            <div className="kv-line"><strong>像素/画面来源：</strong>{inspectParadigm.pixel_source}</div>
-            <div className="kv-line"><strong>核心优势：</strong>{inspectParadigm.strengths}</div>
-            <div className="kv-line"><strong>主要短板：</strong>{inspectParadigm.limitations}</div>
-            <div className="kv-line"><strong>最适合场景：</strong>{inspectParadigm.best_for}</div>
+            <div className="kv-line">
+              <strong>所属层级：</strong>
+              {inspectParadigm.layer}
+            </div>
+            <div className="kv-line">
+              <strong>大模型角色：</strong>
+              {inspectParadigm.llm_role}
+            </div>
+            <div className="kv-line">
+              <strong>像素/画面来源：</strong>
+              {inspectParadigm.pixel_source}
+            </div>
+            <div className="kv-line">
+              <strong>核心优势：</strong>
+              {inspectParadigm.strengths}
+            </div>
+            <div className="kv-line">
+              <strong>主要短板：</strong>
+              {inspectParadigm.limitations}
+            </div>
+            <div className="kv-line">
+              <strong>适用场景：</strong>
+              {inspectParadigm.best_for}
+            </div>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <button
                 className="btn btn-primary"
@@ -185,7 +197,7 @@ export default function App() {
                   setSelectedParadigm("programmatic_code");
                 }}
               >
-                切回当前激活的「4. 代码程序化视频」
+                切回「代码程序化视频」
               </button>
             </div>
           </div>

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from reelduct.core.models import ASPECT_RATIOS, GenerationOptions, QWEN3_VOICES
+from reelduct.core.models import ASPECT_RATIOS, GenerationOptions, QWEN3_VOICES, RunMode
 from reelduct.core.paradigms import PARADIGMS, get_paradigm
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
@@ -23,17 +23,31 @@ class CreateProjectRequest(BaseModel):
     title: str = Field(default="", max_length=120)
     prompt: str = Field(min_length=2, max_length=8000)
     paradigm: str = "programmatic_code"
+    mode: RunMode = "script"
     options: GenerationOptions = Field(default_factory=GenerationOptions)
 
 
 class FollowupMessageRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
+    mode: RunMode | None = None
+    options: GenerationOptions | None = None
+
+
+class SaveScriptRequest(BaseModel):
+    storyboard: dict[str, Any]
+
+
+class ApproveScriptRequest(BaseModel):
+    storyboard: dict[str, Any] | None = None
+    note: str = Field(default="", max_length=2000)
     options: GenerationOptions | None = None
 
 
 class UpdateProjectRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     published: bool | None = None
+    public_summary: str | None = Field(default=None, max_length=600)
+    public_tag: str | None = Field(default=None, max_length=40)
 
 
 class CreateEvolutionRuleRequest(BaseModel):
@@ -128,10 +142,12 @@ async def create_project(
         prompt=body.prompt.strip(),
         options=body.options.model_dump(),
         paradigm=body.paradigm,
+        mode=body.mode,
         is_followup=False,
     )
     msg = db.add_message(project["id"], role="user", content=body.prompt.strip(), run_id=run["id"])
-    db.append_run_event(run["id"], stage="queued", kind="status", title="任务已入队", detail="等待算力节点接单执行", progress=0.02)
+    ev_title = "脚本策划任务已入队" if body.mode == "script" else "视频渲染任务已入队"
+    db.append_run_event(run["id"], stage="queued", kind="status", title=ev_title, detail="等待算力节点接单执行", progress=0.02)
     await hub.try_dispatch()
     project = db.get_project(project["id"])
     run = db.get_run(run["id"])
@@ -153,12 +169,13 @@ async def get_project(
     messages = db.list_messages(project_id)
     runs = db.list_runs(project_id)
     artifacts = [_enrich_artifact(project_id, a) for a in db.list_artifacts(project_id)]
-    latest_storyboard = None
+    latest_storyboard = project.get("draft_storyboard")
     latest_sources = None
     latest_qc = None
     if artifacts:
         top = artifacts[0]
-        latest_storyboard = storage.read_json(project_id, top["run_id"], "storyboard.json")
+        if latest_storyboard is None:
+            latest_storyboard = storage.read_json(project_id, top["run_id"], "storyboard.json")
         latest_sources = storage.read_json(project_id, top["run_id"], "source_bundle.json")
         latest_qc = storage.read_json(project_id, top["run_id"], "qc.json")
     latest_events = db.list_run_events(runs[0]["id"]) if runs else []
@@ -189,8 +206,91 @@ async def update_project(
         updates["title"] = body.title.strip()
     if body.published is not None:
         updates["published"] = body.published
+    if body.public_summary is not None:
+        updates["public_summary"] = body.public_summary.strip()
+    if body.public_tag is not None and body.public_tag.strip():
+        updates["public_tag"] = body.public_tag.strip()
     project = db.update_project(project_id, **updates)
     return {"project": project}
+
+
+@router.put("/projects/{project_id}/script")
+async def save_project_script(
+    project_id: str,
+    body: SaveScriptRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    scenes = body.storyboard.get("scenes") if isinstance(body.storyboard, dict) else None
+    if not isinstance(scenes, list) or len(scenes) == 0:
+        raise HTTPException(status_code=400, detail="脚本至少需要包含 1 个分镜场景")
+    updated = db.update_project(
+        project_id,
+        draft_storyboard=body.storyboard,
+        script_approved=False,
+        status="script_review" if project["status"] != "running" else project["status"],
+    )
+    return {"project": updated, "latest_storyboard": body.storyboard}
+
+
+@router.post("/projects/{project_id}/approve")
+async def approve_script_and_render(
+    project_id: str,
+    body: ApproveScriptRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    hub = request.app.state.hub
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    for r in db.list_runs(project_id):
+        if r["status"] in ("queued", "running"):
+            raise HTTPException(status_code=409, detail="当前项目已有任务在执行中，请等待完成或先中止")
+    storyboard = body.storyboard or project.get("draft_storyboard")
+    if not isinstance(storyboard, dict) or not storyboard.get("scenes"):
+        raise HTTPException(status_code=400, detail="请先生成或填写完整的分镜脚本后再审批渲染")
+
+    opts = body.options or GenerationOptions(
+        aspect_ratio=project["aspect_ratio"],
+        voice=project["voice"],
+        language=project["language"],
+        voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
+        cli_backend=project.get("cli_backend") or "codex",
+        model=project.get("model") or "",
+        reasoning_effort=project.get("reasoning_effort") or "medium",
+    )
+    db.update_project(
+        project_id,
+        draft_storyboard=storyboard,
+        script_approved=True,
+        aspect_ratio=opts.aspect_ratio,
+        voice=opts.voice,
+        language=opts.language,
+        voice_instruct=opts.voice_instruct,
+        cli_backend=opts.cli_backend,
+        model=opts.model,
+        reasoning_effort=opts.reasoning_effort,
+    )
+    prompt_text = body.note.strip() or "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+    run = db.create_run(
+        project_id=project_id,
+        prompt=prompt_text,
+        options=opts.model_dump(),
+        paradigm=project["paradigm"],
+        mode="render",
+        is_followup=bool(project.get("codex_thread_id") or project.get("agy_conversation_id")),
+        codex_thread_id=project.get("codex_thread_id"),
+    )
+    msg = db.add_message(project_id, role="user", content=f"✓ {prompt_text}", run_id=run["id"])
+    db.append_run_event(run["id"], stage="queued", kind="status", title="脚本已审批 · 渲染任务入队", detail="等待算力节点按已审批脚本合成配音与成片", progress=0.02)
+    await hub.try_dispatch()
+    return {"project": db.get_project(project_id), "run": db.get_run(run["id"]), "message": msg}
 
 
 @router.delete("/projects/{project_id}")
@@ -246,16 +346,20 @@ async def send_followup(
         model=opts.model,
         reasoning_effort=opts.reasoning_effort,
     )
+    has_artifacts = len(db.list_artifacts(project_id)) > 0
+    resolved_mode: RunMode = body.mode or ("render" if has_artifacts else "script")
     run = db.create_run(
         project_id=project_id,
         prompt=body.prompt.strip(),
         options=opts.model_dump(),
         paradigm=project["paradigm"],
+        mode=resolved_mode,
         is_followup=True,
         codex_thread_id=project["codex_thread_id"],
     )
     msg = db.add_message(project_id, role="user", content=body.prompt.strip(), run_id=run["id"])
-    db.append_run_event(run["id"], stage="queued", kind="status", title="迭代修改任务已入队", detail="等待算力节点接单继续迭代", progress=0.02)
+    ev_title = "脚本修改任务已入队" if resolved_mode == "script" else "迭代修改任务已入队"
+    db.append_run_event(run["id"], stage="queued", kind="status", title=ev_title, detail="等待算力节点接单执行", progress=0.02)
     await hub.try_dispatch()
     return {"project": db.get_project(project_id), "run": db.get_run(run["id"]), "message": msg}
 

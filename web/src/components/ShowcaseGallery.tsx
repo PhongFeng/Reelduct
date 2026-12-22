@@ -1,193 +1,467 @@
-import React, { useState } from "react";
-import { Lock, Play, Sparkles, X } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Code2,
+  FileText,
+  Layers,
+  Play,
+  RefreshCw,
+  Share2,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { ParadigmSpec, ShowcaseItem } from "../api";
 
 interface Props {
   paradigms: ParadigmSpec[];
   items: ShowcaseItem[];
   authenticated: boolean;
-  onOpenLogin: () => void;
   onEnterStudio: () => void;
+  onSelectParadigm: (code: string) => void;
 }
 
 function cleanSummary(raw: string): string {
   return raw
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "")
     .replace(/[*`#]+/g, "")
+    .replace(/构建退出码为\s*0[。.,，]?/g, "")
+    .replace(/质检通过[。.,，]?/g, "")
     .replace(/\s*·\s*$/g, "")
     .replace(/\n+/g, " ")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
 
+const CORE_VALUES = [
+  {
+    icon: Code2,
+    title: "帧级精确 · 零幻觉表达",
+    desc: "文字、数据图表、产品界面与结构示意图由代码精确渲染，告别端到端生成常见的错字、畸变与不可控抽卡。",
+  },
+  {
+    icon: FileText,
+    title: "脚本先行 · 创作者掌舵",
+    desc: "先规划分镜与口语脚本，经导演审阅、修改并锁定后再合成配音与画面，把每一步叙事决策留在人手中。",
+  },
+  {
+    icon: RefreshCw,
+    title: "对话迭代 · 资产可复用",
+    desc: "像修改代码一样用自然语言精准微调色彩、图表与镜头，未改动的语音与分镜结构自动复用，大幅压缩返工成本。",
+  },
+  {
+    icon: Layers,
+    title: "多范式融合 · 持续自进化",
+    desc: "面向六大视频生产范式统一演进，并持续沉淀视觉规范、节奏偏好与工程经验，让每一条新作都更懂你的审美。",
+  },
+];
+
+const WORKFLOW_STEPS = [
+  {
+    step: "01",
+    title: "提出创作意图",
+    desc: "输入主题、核心观点或业务数据，无需预设僵硬时长，由内容密度自然决定叙事篇幅。",
+  },
+  {
+    step: "02",
+    title: "审阅与打磨脚本",
+    desc: "AI 极速输出结构化分镜与口语旁白，支持对话追改与页内逐字编辑，确认满意再一键审批。",
+  },
+  {
+    step: "03",
+    title: "精准成片与持续迭代",
+    desc: "依据已审批脚本合成自然语音并驱动精准帧长，输出高清可播成片，并支持随时局部再微调。",
+  },
+];
+
 export const ShowcaseGallery: React.FC<Props> = ({
   paradigms,
   items,
   authenticated,
-  onOpenLogin,
   onEnterStudio,
+  onSelectParadigm,
 }) => {
   const [activeVideo, setActiveVideo] = useState<ShowcaseItem | null>(null);
+  const [ratioFilter, setRatioFilter] = useState<string>("all");
+  const [showScriptInModal, setShowScriptInModal] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Deep-link support: /?video=<project_id> opens the showcase video directly
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const vid = params.get("video");
+    if (vid && items.length > 0) {
+      const found = items.find((i) => i.id === vid);
+      if (found) setActiveVideo(found);
+    }
+  }, [items]);
+
+  const featured = items[0] || null;
+
+  const filteredItems = useMemo(() => {
+    if (ratioFilter === "all") return items;
+    return items.filter((i) => i.aspect_ratio === ratioFilter);
+  }, [items, ratioFilter]);
+
+  const handleCopyShare = async (item: ShowcaseItem) => {
+    const shareUrl = `${window.location.origin}/?video=${encodeURIComponent(item.id)}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedId(item.id);
+      window.setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      window.prompt("复制作品分享链接：", shareUrl);
+    }
+  };
 
   return (
     <div className="main-scroll">
-      <section className="hero-card">
-        <div className="hero-eyebrow">
-          <Sparkles size={13} />
-          AI 原生 · 多模态 · 可自进化视频制片系统
-        </div>
-        <h1 className="hero-title">Reelduct — AI Video Production &amp; Evolution OS</h1>
-        <p className="hero-desc">
-          面向 6 大视频制作范式设计的统一制片操作系统。v1 率先交付「范式 4：代码程序化视频」闭环：通过云端控制台远程指挥部署在 Apple M5 Pro Mac mini 算力节点上的 Agent 与 Codex CLI，自动编写 Remotion + React 场景、调用本地 MLX Qwen3-TTS 语音驱动帧长并用 FFmpeg 封装输出。
-        </p>
-        <div style={{ marginTop: 18, display: "flex", gap: 10 }}>
-          {authenticated ? (
-            <button className="btn btn-primary" onClick={onEnterStudio}>
-              进入制片工作台
-            </button>
-          ) : (
-            <button className="btn btn-primary" onClick={onOpenLogin}>
-              <Lock size={14} />
-              登录控制 Mac mini Agent 制片
-            </button>
-          )}
-        </div>
-      </section>
-
-      <h2 style={{ fontSize: 16, margin: "0 0 12px" }}>6 大视频制作范式架构</h2>
-      <div className="paradigm-grid">
-        {paradigms.map((p) => (
-          <div
-            key={p.code}
-            className={`paradigm-card ${p.status === "active" ? "is-active" : ""}`}
-          >
-            <div className="paradigm-card-head">
-              <strong style={{ fontSize: 14 }}>
-                {p.index}. {p.name}
-              </strong>
-              <span className={`badge ${p.status === "active" ? "badge-active" : ""}`}>
-                {p.status === "active" ? "v1 已激活" : "架构扩展槽"}
-              </span>
+      <div className="container">
+        {/* 1. Editorial Split Hero — Output First */}
+        <section className="hero-split">
+          <div className="hero-left">
+            <div className="hero-eyebrow">
+              <Sparkles size={13} />
+              AI 原生 · 多模态 · 可自进化视频制片系统
             </div>
-            <div className="kv-line">
-              <strong>层级 / 角色：</strong>
-              {p.layer} · {p.llm_role}
-            </div>
-            <div className="kv-line">
-              <strong>画面来源：</strong>
-              {p.pixel_source}
-            </div>
-            <div className="kv-line">
-              <strong>核心优势：</strong>
-              {p.strengths}
-            </div>
-            <div className="kv-line">
-              <strong>最适合：</strong>
-              {p.best_for}
+            <h1 className="hero-title">
+              用代码与多模态智能，
+              <br />
+              <span className="hero-gradient-text">重新定义视频生产</span>
+            </h1>
+            <p className="hero-desc">
+              Reelduct 是面向真实交付打造的新一代视频制片操作系统。让每一帧画面可编程、可验证、可迭代——从零幻觉的代码程序化视频起步，逐步融汇六大视频生成范式，将想法高效转化为广播级成片。
+            </p>
+            <div className="hero-actions">
+              <a href="#showcase" className="btn btn-primary btn-lg">
+                <Play size={15} />
+                浏览精选成片
+              </a>
+              <a href="#values" className="btn btn-lg">
+                了解产品理念
+                <ArrowRight size={15} />
+              </a>
+              {authenticated && (
+                <button className="btn btn-lg" onClick={onEnterStudio}>
+                  进入制片台
+                </button>
+              )}
             </div>
           </div>
-        ))}
-      </div>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 14,
-        }}
-      >
-        <h2 style={{ fontSize: 16, margin: 0 }}>公开成片展厅</h2>
-        <span style={{ fontSize: 12, color: "var(--muted)" }}>
-          仅展示管理员手动公开的高清作品（只读脱敏）
-        </span>
-      </div>
-
-      {items.length === 0 ? (
-        <div className="empty-state">
-          <p style={{ margin: "0 0 8px", fontSize: 14 }}>暂无已公开的成片作品</p>
-          <p style={{ margin: 0, fontSize: 12.5 }}>
-            管理员登录后，在制片台生成视频并开启「公开展厅」开关即可展示在此。
-          </p>
-        </div>
-      ) : (
-        <div className="showcase-grid">
-          {items.map((item) => (
-            <article
-              key={item.id}
-              className="video-card"
-              onClick={() => setActiveVideo(item)}
-            >
-              <div className="video-thumb">
-                {item.poster_url ? (
-                  <img src={item.poster_url} alt={item.title} loading="lazy" />
-                ) : (
-                  <video src={item.video_url} muted preload="metadata" />
-                )}
-                <span className="video-duration">{item.duration_sec.toFixed(1)}s</span>
-              </div>
-              <div className="video-card-body">
-                <div className="video-card-title">{item.title}</div>
-                <div className="video-card-meta">
-                  <span className="badge badge-accent">代码程序化视频</span>
-                  {item.model_used && (
-                    <span className="badge">
-                      {item.cli_backend === "antigravity" ? "Antigravity" : "Codex"} · {item.model_used}
-                    </span>
+          <div className="hero-right">
+            {featured ? (
+              <div
+                className="featured-reel"
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  setShowScriptInModal(false);
+                  setActiveVideo(featured);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    setShowScriptInModal(false);
+                    setActiveVideo(featured);
+                  }
+                }}
+              >
+                <div className="featured-media">
+                  {featured.poster_url ? (
+                    <img src={featured.poster_url} alt={featured.title} />
+                  ) : (
+                    <video src={featured.video_url} muted preload="metadata" />
                   )}
-                  <span>{item.aspect_ratio}</span>
-                  <span>{item.voice}</span>
-                  <span>v{item.version}</span>
+                  <div className="play-overlay">
+                    <span className="play-circle">
+                      <Play size={22} fill="currentColor" />
+                    </span>
+                  </div>
+                  <span className="featured-badge">精选成片</span>
+                  <span className="video-duration">{featured.duration_sec.toFixed(1)}s</span>
                 </div>
-                {item.summary && (
-                  <p
-                    style={{
-                      margin: "8px 0 0",
-                      fontSize: 12,
-                      color: "var(--muted)",
-                      lineHeight: 1.5,
-                    }}
-                  >
-                    {cleanSummary(item.summary).slice(0, 120)}
-                  </p>
-                )}
+                <div className="featured-foot">
+                  <div>
+                    <div className="featured-title">{featured.title}</div>
+                    <div className="featured-meta">
+                      <span>{featured.tag || "产品演示"}</span>
+                      <span>·</span>
+                      <span>
+                        {featured.width}×{featured.height}
+                      </span>
+                      <span>·</span>
+                      <span>{featured.aspect_ratio}</span>
+                    </div>
+                  </div>
+                  <span className="badge badge-accent">点击播放</span>
+                </div>
               </div>
-            </article>
-          ))}
-        </div>
-      )}
+            ) : (
+              <div className="featured-placeholder">
+                <img src="/mark.svg" alt="Reelduct" width={48} height={48} />
+                <strong>Reelduct Studio</strong>
+                <span>帧级精确 · 脚本先行 · 持续进化</span>
+              </div>
+            )}
+          </div>
+        </section>
 
+        {/* 2. Featured Showcase Gallery */}
+        <section id="showcase" className="section-block">
+          <div className="section-head">
+            <div>
+              <h2 className="section-title">精选成片展厅</h2>
+              <p className="section-sub">每一条成片均由 Reelduct 端到端自动制作、语音同步与高清封装</p>
+            </div>
+            <div className="filter-pills">
+              {[
+                { key: "all", label: "全部作品" },
+                { key: "16:9", label: "横屏 16:9" },
+                { key: "9:16", label: "竖屏 9:16" },
+                { key: "3:4", label: "图文 3:4" },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  className={`filter-pill ${ratioFilter === f.key ? "active" : ""}`}
+                  onClick={() => setRatioFilter(f.key)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredItems.length === 0 ? (
+            <div className="empty-state">
+              <p style={{ margin: "0 0 6px", fontSize: 14.5, fontWeight: 600, color: "var(--text)" }}>
+                该画幅下暂无公开作品
+              </p>
+              <p style={{ margin: 0, fontSize: 13 }}>精选作品持续更新中，欢迎切换画幅查看全部成片。</p>
+            </div>
+          ) : (
+            <div className="showcase-grid">
+              {filteredItems.map((item) => (
+                <article
+                  key={item.id}
+                  className="video-card"
+                  onClick={() => {
+                    setShowScriptInModal(false);
+                    setActiveVideo(item);
+                  }}
+                >
+                  <div className="video-thumb">
+                    {item.poster_url ? (
+                      <img src={item.poster_url} alt={item.title} loading="lazy" />
+                    ) : (
+                      <video src={item.video_url} muted preload="metadata" />
+                    )}
+                    <div className="play-overlay">
+                      <span className="play-circle play-circle-sm">
+                        <Play size={18} fill="currentColor" />
+                      </span>
+                    </div>
+                    <span className="video-duration">{item.duration_sec.toFixed(1)}s</span>
+                  </div>
+                  <div className="video-card-body">
+                    <div className="video-card-title">{item.title}</div>
+                    <div className="video-card-meta">
+                      <span className="badge badge-accent">{item.tag || "代码程序化视频"}</span>
+                      <span>{item.aspect_ratio}</span>
+                      <span>
+                        {item.width}×{item.height}
+                      </span>
+                    </div>
+                    {item.summary && (
+                      <p className="video-card-summary">{cleanSummary(item.summary).slice(0, 110)}</p>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* 3. Core Values */}
+        <section id="values" className="section-block">
+          <div className="section-head">
+            <div>
+              <h2 className="section-title">为什么是 Reelduct</h2>
+              <p className="section-sub">我们追求的不是不可控的随机抽卡，而是可交付、可复现、可持续进化的视频生产力</p>
+            </div>
+          </div>
+          <div className="values-grid">
+            {CORE_VALUES.map((v) => {
+              const Icon = v.icon;
+              return (
+                <div key={v.title} className="value-card">
+                  <div className="value-icon">
+                    <Icon size={20} />
+                  </div>
+                  <h3 className="value-title">{v.title}</h3>
+                  <p className="value-desc">{v.desc}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 4. 3-Step Workflow */}
+        <section className="section-block">
+          <div className="workflow-strip">
+            <div className="workflow-head">
+              <h2 className="section-title" style={{ margin: 0 }}>
+                透明可控的三步制片流程
+              </h2>
+              <p className="section-sub" style={{ margin: "6px 0 0" }}>
+                脚本与画面解耦审批，让每一次渲染都建立在满意的叙事基础之上
+              </p>
+            </div>
+            <div className="workflow-grid">
+              {WORKFLOW_STEPS.map((s) => (
+                <div key={s.step} className="workflow-item">
+                  <span className="workflow-num">{s.step}</span>
+                  <strong>{s.title}</strong>
+                  <p>{s.desc}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 5. Six Video Production Paradigms (no numbers, programmatic_code first) */}
+        <section id="paradigms" className="section-block">
+          <div className="section-head">
+            <div>
+              <h2 className="section-title">六大视频制作范式架构</h2>
+              <p className="section-sub">
+                以「代码程序化视频」为首个生产级引擎，面向多模态视频生成全栈持续扩展
+              </p>
+            </div>
+          </div>
+          <div className="paradigm-grid">
+            {paradigms.map((p) => (
+              <div
+                key={p.code}
+                className={`paradigm-card ${p.status === "active" ? "is-active" : ""}`}
+                onClick={() => onSelectParadigm(p.code)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") onSelectParadigm(p.code);
+                }}
+              >
+                <div className="paradigm-card-head">
+                  <strong style={{ fontSize: 15 }}>{p.name}</strong>
+                  <span className={`badge ${p.status === "active" ? "badge-active" : ""}`}>
+                    {p.status === "active" ? "已上线" : "演进中"}
+                  </span>
+                </div>
+                <div className="kv-line">
+                  <strong>层级 / 角色：</strong>
+                  {p.layer} · {p.llm_role}
+                </div>
+                <div className="kv-line">
+                  <strong>画面来源：</strong>
+                  {p.pixel_source}
+                </div>
+                <div className="kv-line">
+                  <strong>核心优势：</strong>
+                  {p.strengths}
+                </div>
+                <div className="kv-line">
+                  <strong>适用场景：</strong>
+                  {p.best_for}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Footer */}
+        <footer className="site-footer">
+          <div className="brand">
+            <img src="/mark.svg" alt="Reelduct" className="brand-mark-img" style={{ width: 22, height: 22 }} />
+            <span className="brand-title" style={{ fontSize: 14 }}>
+              Reelduct
+            </span>
+            <span className="brand-sub">AI Video Production &amp; Evolution OS</span>
+          </div>
+          <div className="footer-right">
+            <span>帧级精确 · 脚本先行 · 持续进化</span>
+          </div>
+        </footer>
+      </div>
+
+      {/* Responsive Video Player Modal */}
       {activeVideo && (
         <div className="modal-backdrop" onClick={() => setActiveVideo(null)}>
-          <div
-            className="modal-card"
-            style={{ maxWidth: 880 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div className="modal-card modal-video" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-video-head">
               <div>
                 <div style={{ fontWeight: 700, fontSize: 16 }}>{activeVideo.title}</div>
-                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                  {activeVideo.width}x{activeVideo.height} · {activeVideo.duration_sec.toFixed(1)}s · 音色{" "}
-                  {activeVideo.voice} · v{activeVideo.version}
+                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 3 }}>
+                  {activeVideo.tag || "代码程序化视频"} · {activeVideo.width}×{activeVideo.height} ·{" "}
+                  {activeVideo.duration_sec.toFixed(1)}s
                 </div>
               </div>
-              <button className="btn btn-ghost" onClick={() => setActiveVideo(null)}>
-                <X size={16} />
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button
+                  className="btn"
+                  style={{ padding: "5px 10px", fontSize: 12 }}
+                  onClick={() => void handleCopyShare(activeVideo)}
+                >
+                  {copiedId === activeVideo.id ? <Check size={13} /> : <Share2 size={13} />}
+                  {copiedId === activeVideo.id ? "已复制链接" : "分享"}
+                </button>
+                <button className="btn btn-ghost" onClick={() => setActiveVideo(null)}>
+                  <X size={16} />
+                </button>
+              </div>
             </div>
+
             <video
               src={activeVideo.video_url}
               poster={activeVideo.poster_url || undefined}
               controls
               autoPlay
               playsInline
-              style={{ width: "100%", maxHeight: "65vh", borderRadius: 10, background: "#000" }}
+              style={{ width: "100%", maxHeight: "62vh", borderRadius: 10, background: "#000" }}
             />
+
             {activeVideo.summary && (
-              <div style={{ fontSize: 13, color: "var(--muted)", lineHeight: 1.6 }}>
-                <Play size={12} style={{ marginRight: 6 }} />
+              <div style={{ fontSize: 13.5, color: "var(--text)", lineHeight: 1.6 }}>
                 {cleanSummary(activeVideo.summary)}
+              </div>
+            )}
+
+            {activeVideo.scenes && activeVideo.scenes.length > 0 && (
+              <div>
+                <button
+                  className="btn"
+                  style={{ fontSize: 12, padding: "5px 10px" }}
+                  onClick={() => setShowScriptInModal((v) => !v)}
+                >
+                  <FileText size={13} />
+                  {showScriptInModal ? "收起分镜脚本" : `查看分镜脚本 (${activeVideo.scenes.length} 幕)`}
+                </button>
+                {showScriptInModal && (
+                  <div className="modal-script-list">
+                    {activeVideo.scenes.map((sc, i) => (
+                      <div key={i} className="modal-script-item">
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                          <CheckCircle2 size={13} color="var(--green)" />
+                          <strong style={{ fontSize: 12.5 }}>
+                            第 {i + 1} 幕 · {sc.title}
+                          </strong>
+                        </div>
+                        <div style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.55 }}>
+                          {sc.narration}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -11,7 +11,8 @@ interface Props {
 const STAGE_LABEL: Record<string, string> = {
   queued: "排队中",
   preparing: "准备工作区",
-  codex: "Codex CLI 编导写码",
+  scripting: "脚本策划中",
+  codex: "Agent 执行中",
   tts: "Qwen3-TTS 语音合成",
   rendering: "Remotion + FFmpeg 渲染",
   qc: "确定性质量门禁",
