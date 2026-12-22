@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Synthesize per-scene narration using local MLX Qwen3-TTS HTTP service
- * and generate public/manifest.json with exact audio-driven frame timings.
+ * (Base-bf16 canonical reference-audio voice anchoring + deterministic seed +
+ * per-scene -16 LUFS loudness normalization) and generate public/manifest.json.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -33,6 +34,54 @@ if (scenes.length === 0) {
 
 fs.mkdirSync(audioDir, { recursive: true });
 
+function computeStableSeed(key) {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) % 1000000 + 1;
+}
+
+function normalizeSceneWav(wavPath) {
+  const normPath = `${wavPath}.norm.wav`;
+  try {
+    execFileSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-v",
+        "error",
+        "-i",
+        wavPath,
+        "-af",
+        "highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=9",
+        "-ar",
+        "24000",
+        "-ac",
+        "1",
+        "-c:a",
+        "pcm_s16le",
+        normPath,
+      ],
+      { stdio: "pipe" }
+    );
+    if (fs.existsSync(normPath) && fs.statSync(normPath).size > 1000) {
+      fs.renameSync(normPath, wavPath);
+      return true;
+    }
+  } catch {
+    if (fs.existsSync(normPath)) {
+      try {
+        fs.unlinkSync(normPath);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+  }
+  return false;
+}
+
 function probeDurationSec(filePath) {
   try {
     const out = execFileSync(
@@ -51,6 +100,10 @@ function probeDurationSec(filePath) {
 const fps = Number(projConfig.fps || 30);
 const width = Number(projConfig.width || 1920);
 const height = Number(projConfig.height || 1080);
+const projectSeedKey = String(projConfig.projectId || storyboard.title || "reelduct");
+
+// Optional project-level custom voice anchor override
+const projectAnchor = storyboard.voiceAnchor || projConfig.voiceAnchor || null;
 
 const manifestScenes = [];
 let cursorFrame = 0;
@@ -63,23 +116,32 @@ for (let i = 0; i < scenes.length; i++) {
   const language = String(sc.language || projConfig.language || "Chinese");
   const instruct = String(sc.instruct ?? projConfig.voiceInstruct ?? "");
   const pauseAfterSec = Number.isFinite(Number(sc.pauseAfterSec)) ? Math.max(0.15, Number(sc.pauseAfterSec)) : 0.4;
+  const seed = Number.isFinite(Number(sc.seed)) ? Number(sc.seed) : computeStableSeed(`${projectSeedKey}|${speaker}`);
 
   let audioRel = "";
   let audioDurationSec = Number(sc.durationSec || 3.0);
 
   if (narration.length > 0) {
     const wavDest = path.join(audioDir, `${sceneId}.wav`);
-    console.log(`[tts] (${i + 1}/${scenes.length}) synthesizing ${sceneId} (${speaker}, ${narration.length} chars)...`);
+    console.log(`[tts] (${i + 1}/${scenes.length}) synthesizing ${sceneId} (${speaker}, seed=${seed}, ${narration.length} chars)...`);
+    const body = {
+      text: narration,
+      speaker,
+      language,
+      instruct,
+      seed,
+      output_path: wavDest,
+    };
+    const anchorCfg = sc.voiceAnchor || projectAnchor;
+    if (anchorCfg && anchorCfg.ref_audio_path && anchorCfg.ref_text) {
+      body.ref_audio_path = String(anchorCfg.ref_audio_path);
+      body.ref_text = String(anchorCfg.ref_text);
+    }
+
     const resp = await fetch(`${ttsUrl}/v1/synthesize`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: narration,
-        speaker,
-        language,
-        instruct,
-        output_path: wavDest,
-      }),
+      body: JSON.stringify(body),
     });
     if (!resp.ok) {
       const errText = await resp.text();
@@ -87,11 +149,12 @@ for (let i = 0; i < scenes.length; i++) {
       process.exit(1);
     }
     const payload = await resp.json();
+    const normalized = normalizeSceneWav(wavDest);
     const probed = probeDurationSec(wavDest);
     audioDurationSec = probed > 0 ? probed : Number(payload.duration_sec || 3.0);
     audioRel = `audio/${sceneId}.wav`;
     console.log(
-      `[tts] (${i + 1}/${scenes.length}) ${sceneId} ready: ${audioDurationSec.toFixed(2)}s (${payload.cached ? "cached" : "generated"})`
+      `[tts] (${i + 1}/${scenes.length}) ${sceneId} ready: ${audioDurationSec.toFixed(2)}s (${payload.mode || "tts"}, ${payload.cached ? "cached" : "generated"}${normalized ? ", -16LUFS" : ""})`
     );
   }
 

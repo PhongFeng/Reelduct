@@ -25,6 +25,10 @@ def build_script_prompt(dispatch: RunDispatchMessage, evolution_section: str) ->
 - 默认配音音色：`{opts.voice}`（语言 `{opts.language}`）
 - 默认语音情绪：`{opts.voice_instruct}`
 - **时长策略**：不人为限制或凑时长！请完全根据主题的信息密度和叙事节奏自然安排幕数（通常 3~6 幕），让每一句口语旁白清晰精炼、有信息量，最终成片时长将在审批后的渲染阶段由真实配音自然决定。
+- **视觉主题与配色策略**：**不要默认做暗黑科技背景**！请根据视频题材和用户要求选择最契合的视觉色调：
+  - 科普讲解、产品演示、商业简报、品牌故事等场景，**默认优先使用明亮干净的浅色演播室/杂志编辑风**（如清爽浅灰白 `#f8fafc`、暖纸米白 `#faf7f2`、柔和浅青 `#f2f7f9` 等，配白色卡片 `#ffffff`、深墨高对比字 `#0f172a` 与鲜明主题色）；
+  - 仅当用户明确指定「暗黑/夜间/赛博/电影感」或题材本身偏天文夜景/极客终端时，才选用深色背景（如 `#0b1120` 配 `#f8fafc` 浅字）。
+  - 务必保证 `surface`、`text`、`muted` 与 `bg` 明暗匹配，保持高对比易读性。
 
 ## 必须写入 `storyboard.json` 的标准结构
 ```json
@@ -32,12 +36,12 @@ def build_script_prompt(dispatch: RunDispatchMessage, evolution_section: str) ->
   "title": "视频主标题（简洁有吸引力）",
   "subtitle": "副标题或专题标签",
   "theme": {{
-    "bg": "#070b14",
-    "surface": "#111827",
+    "bg": "#f8fafc",
+    "surface": "#ffffff",
     "accent": "#5348eb",
-    "secondary": "#10b981",
-    "text": "#f8fafc",
-    "muted": "#94a3b8"
+    "secondary": "#0ea5e9",
+    "text": "#0f172a",
+    "muted": "#475569"
   }},
   "scenes": [
     {{
@@ -87,7 +91,7 @@ def build_render_prompt(dispatch: RunDispatchMessage, evolution_section: str) ->
 ## 工作区工具链与文件约定
 - `storyboard.json`：**已由导演审批锁定**，请勿篡改已批准的 `title` 与 `narration` 文案。
 - `node scripts/tts.mjs`：读取 `storyboard.json`，调用本地 Qwen3-TTS 为每幕合成配音至 `public/audio/<id>.wav`，用 `ffprobe` 测量精确时长并输出 `public/manifest.json`。
-- `src/components/Primitives.tsx`：预置基础动效积木（`StudioCanvas`, `SceneHeader`, `SubtitleBar`, `MetricGrid`, `ProgressBarChart`, `FlowDiagram`, `CodeWindow`），你可以直接复用并结合每幕 `visual_plan` 编写专属定制 React/SVG 动效组件。
+- `src/components/Primitives.tsx`：预置明暗自适应基础动效积木（`StudioCanvas`, `SceneHeader`, `SubtitleBar`, `MetricGrid`, `ProgressBarChart`, `FlowDiagram`, `CodeWindow`, `resolveTheme`），自动根据 `storyboard.json` 中的 `theme.bg` 适配浅色/深色表面与文字对比度。请严格遵循 `storyboard.json` 指定的 `theme` 配色体系，**切勿无视浅色 `theme` 硬编码暗黑背景**。
 - `src/Root.tsx`：自动读取 `public/manifest.json` 确定分辨率、帧率与总帧数。
 - `src/Video.tsx`：核心视频组件。每幕内使用 Remotion `<Audio src={{staticFile(scene.audioSrc)}} />` 播放该幕配音，确保动效全部由 `useCurrentFrame()` + `spring()` / `interpolate()` 驱动（禁用 CSS `transition`/`@keyframes`），严禁依赖外网图片或外网字体（使用 `'PingFang SC', 'Hiragino Sans GB', sans-serif`）。
 - `node scripts/build_video.mjs`：依次运行 `tsc --noEmit` -> `remotion render` -> `ffmpeg` 响度归一与 `faststart` 封装为 `out/final.mp4` -> 抽取 `out/poster.jpg`。

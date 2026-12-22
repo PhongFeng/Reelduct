@@ -10,11 +10,12 @@ import {
   SceneHeader,
   StudioCanvas,
   SubtitleBar,
+  resolveTheme,
 } from "./components/Primitives";
 import type { ManifestScene, StoryboardTheme, VideoManifest } from "./types";
 
 const manifest = manifestJson as VideoManifest;
-const theme: StoryboardTheme = (storyboardJson as { theme?: StoryboardTheme }).theme || {};
+const rawTheme: StoryboardTheme = (storyboardJson as { theme?: StoryboardTheme }).theme || {};
 
 const SceneView: React.FC<{
   scene: ManifestScene;
@@ -23,31 +24,30 @@ const SceneView: React.FC<{
 }> = ({ scene, index, total }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const accent = theme.accent || "#38bdf8";
-  const secondary = theme.secondary || "#10b981";
+  const resolved = resolveTheme(rawTheme);
   const progress = Math.min(1, frame / Math.max(1, scene.durationInFrames - 1));
 
   return (
-    <StudioCanvas bg={theme.bg || "#070b14"} accent={accent} secondary={secondary}>
+    <StudioCanvas theme={rawTheme}>
       {scene.audioSrc ? <Audio src={staticFile(scene.audioSrc)} /> : null}
 
       <SceneHeader
-        kicker={(storyboardJson as { subtitle?: string }).subtitle || "REELDUCT PROGRAMMATIC ENGINE"}
+        kicker={(storyboardJson as { subtitle?: string }).subtitle || "REELDUCT"}
         title={scene.title}
-        accent={accent}
+        theme={rawTheme}
         sceneIndex={index}
         totalScenes={total}
       />
 
       <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", gap: 28 }}>
         {scene.metrics && scene.metrics.length > 0 && (
-          <MetricGrid items={scene.metrics} accent={accent} />
+          <MetricGrid items={scene.metrics} theme={rawTheme} />
         )}
         {scene.bars && scene.bars.length > 0 && (
-          <ProgressBarChart bars={scene.bars} accent={accent} secondary={secondary} />
+          <ProgressBarChart bars={scene.bars} theme={rawTheme} />
         )}
         {scene.steps && scene.steps.length > 0 && (
-          <FlowDiagram steps={scene.steps} accent={accent} />
+          <FlowDiagram steps={scene.steps} theme={rawTheme} />
         )}
         {scene.code && <CodeWindow title={scene.code.title} content={scene.code.content} />}
         {scene.bullets && scene.bullets.length > 0 && (
@@ -62,8 +62,10 @@ const SceneView: React.FC<{
                     transform: `translateX(${interpolate(s, [0, 1], [-24, 0])}px)`,
                     padding: "20px 26px",
                     borderRadius: 16,
-                    background: "rgba(17, 24, 39, 0.78)",
-                    border: "1px solid rgba(255,255,255,0.12)",
+                    background: resolved.surface,
+                    border: `1px solid ${resolved.border}`,
+                    boxShadow: resolved.isLight ? resolved.cardShadow : "none",
+                    color: resolved.text,
                     fontSize: 32,
                     fontWeight: 600,
                     display: "flex",
@@ -71,7 +73,7 @@ const SceneView: React.FC<{
                     gap: 16,
                   }}
                 >
-                  <span style={{ color: accent, fontWeight: 800 }}>▸</span>
+                  <span style={{ color: resolved.accent, fontWeight: 800 }}>▸</span>
                   <span>{b}</span>
                 </div>
               );
@@ -80,7 +82,7 @@ const SceneView: React.FC<{
         )}
       </div>
 
-      <SubtitleBar text={scene.narration} accent={accent} progress={progress} />
+      <SubtitleBar text={scene.narration} theme={rawTheme} progress={progress} />
     </StudioCanvas>
   );
 };

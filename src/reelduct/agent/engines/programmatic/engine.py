@@ -80,6 +80,15 @@ class ProgrammaticVideoEngine(VideoEngine):
             ws_nm = ws / "node_modules"
             if base_nm.is_dir() and not ws_nm.exists():
                 os.symlink(base_nm, ws_nm)
+        else:
+            # Keep workspace engine infrastructure scripts synced with latest template improvements
+            tpl_scripts = self.config.template_dir / "scripts"
+            ws_scripts = ws / "scripts"
+            ws_scripts.mkdir(parents=True, exist_ok=True)
+            for script_name in ("tts.mjs", "build_video.mjs"):
+                src_s = tpl_scripts / script_name
+                if src_s.is_file():
+                    shutil.copy2(src_s, ws_scripts / script_name)
 
         spec = ASPECT_RATIOS[dispatch.options.aspect_ratio]
         proj_cfg = {

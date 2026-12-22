@@ -10,7 +10,7 @@ REELDUCT_HOME="${REELDUCT_HOME:-$HOME/Reelduct}"
 SERVER_URL="${REELDUCT_SERVER_URL:-https://reelduct.agentrib.com}"
 NODE_ID="${REELDUCT_NODE_ID:-mac-mini-m5pro}"
 NODE_NAME="${REELDUCT_NODE_NAME:-Mac mini M5 Pro}"
-TTS_MODEL="${REELDUCT_TTS_MODEL:-mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit}"
+TTS_MODEL="${REELDUCT_TTS_MODEL:-mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16}"
 PROXY_URL="${REELDUCT_PROXY_URL:-http://127.0.0.1:1082}"
 BIND_IFACE="${REELDUCT_BIND_IFACE:-}"
 SERVER_IP="${REELDUCT_SERVER_IP:-}"
@@ -58,6 +58,9 @@ cp "$REELDUCT_HOME/app/templates/programmatic-remotion/package.json" "$REELDUCT_
   pnpm install --config.dangerouslyAllowAllBuilds=true
   ./node_modules/.bin/remotion browser ensure
 )
+
+# Pre-warm canonical reference voice anchors for Base-bf16 ICL mode
+"$REELDUCT_HOME/venv/bin/reelduct" tts-anchors --anchors-dir "$REELDUCT_HOME/cache/tts/anchors"
 
 # Install LaunchAgents if node.token is provisioned
 if [ -f "$REELDUCT_HOME/node.token" ]; then

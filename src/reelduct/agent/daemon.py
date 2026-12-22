@@ -249,7 +249,13 @@ class ReelductAgentDaemon:
                 if resp.status_code == 200:
                     data = resp.json()
                     tts_ok = bool(data.get("ok"))
-                    tts_model = str(data.get("model") or "")
+                    raw_model = str(data.get("model") or "")
+                    tts_mode = str(data.get("mode") or "")
+                    anchor_list = list(data.get("anchors") or [])
+                    if tts_mode == "base_icl" and raw_model:
+                        tts_model = f"{raw_model} · ICL 声纹锚定 ({len(anchor_list)} 音色)"
+                    else:
+                        tts_model = raw_model
                     voices = list(data.get("voices") or [])
         except Exception:
             pass
