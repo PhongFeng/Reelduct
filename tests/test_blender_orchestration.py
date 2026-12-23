@@ -234,6 +234,98 @@ async def test_blender_mcp_stdio_handshake_and_tools(tmp_path: Path) -> None:
             assert bp["storyboard"]["title"] == "测试 3D 片"
 
 
+@pytest.mark.asyncio
+async def test_mcp_synthesize_narration_handles_json_tts_response(tmp_path: Path) -> None:
+    """Ensure MCP synthesize_narration handles Qwen3-TTS JSON {wav_path} responses cleanly."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    from reelduct.agent.engines.blender_orchestration.mcp_server import create_blender_mcp_server
+
+    cached_wav = tmp_path / "tts_cache.wav"
+    _write_test_wav(cached_wav, duration_sec=1.5)
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            out_path = Path(body["output_path"])
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(cached_wav.read_bytes())
+            resp = json.dumps({"ok": True, "wav_path": str(out_path), "duration_sec": 1.5}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    srv = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        (ws / "project.config.json").write_text(json.dumps({"fps": 24, "voice": "Vivian", "language": "Chinese"}), encoding="utf-8")
+        mcp_srv = create_blender_mcp_server(workspace=ws, tts_url=f"http://127.0.0.1:{port}")
+        raw_res = await mcp_srv.call_tool("synthesize_narration", {"scene_id": "scene_01", "text": "你好世界"})
+        blocks = raw_res[0] if isinstance(raw_res, tuple) else getattr(raw_res, "content", raw_res)
+        parsed = json.loads(blocks[0].text)  # type: ignore[union-attr]
+        assert 1.4 <= parsed["duration_sec"] <= 1.6
+        assert parsed["start_frame"] == 1 and parsed["end_frame"] >= 36
+        assert Path(parsed["wav_path"]).read_bytes()[:4] == b"RIFF"
+        assert Path(parsed["envelope_path"]).is_file()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+@pytest.mark.asyncio
+async def test_codex_orchestrator_handles_large_image_content_jsonl(tmp_path: Path) -> None:
+    """Regression test: >64KB MCP ImageContent JSONL line must never stall stdout draining."""
+    import sys
+    from reelduct.agent.engines.blender_orchestration.cli_adapters import _run_codex_orchestrator
+
+    fake_codex = tmp_path / "fake_codex.py"
+    fake_codex.write_text(
+        "import json, sys\n"
+        "sys.stdin.read()\n"
+        "print(json.dumps({'type':'thread.started','thread_id':'thr_big'}), flush=True)\n"
+        "big_img = 'A' * 300000\n"
+        "print(json.dumps({'type':'item.completed','item':{'type':'mcp_tool_call','tool':'blender_render_preview','server':'reelduct_blender','status':'completed','result':{'content':[{'type':'image','data':big_img}]}}}), flush=True)\n"
+        "print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':'3D成片完成'}}), flush=True)\n",
+        encoding="utf-8",
+    )
+    wrapper = tmp_path / "fake_codex.sh"
+    wrapper.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{fake_codex}' \"$@\"\n", encoding="utf-8")
+    wrapper.chmod(0o755)
+
+    events: list[tuple[str, str]] = []
+
+    async def emit(stage: str, kind: str, title: str, detail: str, progress: float | None, meta: dict | None) -> None:
+        events.append((stage, title))
+
+    res = await _run_codex_orchestrator(
+        codex_bin=str(wrapper),
+        workspace=tmp_path,
+        prompt="test",
+        env=dict(os.environ),
+        emit=emit,
+        cancel_event=asyncio.Event(),
+        mcp_spec=None,
+        model="gpt-6.3-astra",
+        reasoning_effort="low",
+        thread_id=None,
+        timeout_sec=30,
+    )
+    assert res.returncode == 0
+    assert res.codex_thread_id == "thr_big"
+    assert res.last_message == "3D成片完成"
+    assert any("blender_render_preview" in t for _, t in events)
+
+
 def test_video_composer_ffmpeg_sequence_and_qc(tmp_path: Path) -> None:
     frames_dir = tmp_path / "frames"
     frames_dir.mkdir(parents=True)

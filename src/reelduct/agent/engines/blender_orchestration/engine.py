@@ -370,7 +370,10 @@ class BlenderOrchestrationEngine(VideoEngine):
                 resolved_concept_source = "codex_native" if cli_backend == "codex" else "skip"
 
         existing_blend = ws / "scene.blend"
-        is_iterate = bool(dispatch.is_followup and existing_blend.is_file() and (ws / "out" / "final.mp4").is_file())
+        out_video = ws / "out" / "final.mp4"
+        is_iterate = bool(dispatch.is_followup and existing_blend.is_file() and out_video.is_file())
+        if out_video.is_file():
+            out_video.replace(ws / "out" / "prev_final.mp4")
         # macOS AF_UNIX socket paths have a 104-byte limit; keep socket path short under /tmp
         short_run = "".join(ch for ch in dispatch.run_id if ch.isalnum())[-12:] or str(int(time.time()))
         socket_path = Path("/tmp") / f"rd_b_{short_run}.sock"
@@ -467,7 +470,7 @@ class BlenderOrchestrationEngine(VideoEngine):
                 codex_thread_id=dispatch.codex_thread_id if is_iterate else None,
                 agy_conversation_id=dispatch.agy_conversation_id if is_iterate else None,
                 qoder_session_id=dispatch.qoder_session_id if is_iterate else None,
-                timeout_sec=max(1800, self.config.run_timeout_sec * 2),
+                timeout_sec=max(3600, self.config.run_timeout_sec * 3),
             )
 
             out_video = ws / "out" / "final.mp4"

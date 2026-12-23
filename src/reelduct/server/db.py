@@ -201,6 +201,7 @@ class Database:
             ("projects", "blender_render_engine", "TEXT NOT NULL DEFAULT 'CYCLES'"),
             ("projects", "blender_quality", "TEXT NOT NULL DEFAULT 'standard'"),
             ("projects", "enable_subtitles", "INTEGER NOT NULL DEFAULT 1"),
+            ("projects", "fps", "INTEGER NOT NULL DEFAULT 30"),
             ("projects", "draft_storyboard_json", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "script_approved", "INTEGER NOT NULL DEFAULT 0"),
             ("projects", "public_summary", "TEXT NOT NULL DEFAULT ''"),
@@ -305,6 +306,7 @@ class Database:
         blender_render_engine: str = "CYCLES",
         blender_quality: str = "standard",
         enable_subtitles: bool = True,
+        fps: int = 30,
     ) -> dict[str, Any]:
         pid = new_id("prj")
         now = utc_now()
@@ -315,9 +317,9 @@ class Database:
                 (id, title, paradigm, aspect_ratio, voice, language, voice_instruct,
                  cli_backend, model, reasoning_effort,
                  video_provider, video_model, video_resolution, native_audio_mode,
-                 blender_style, concept_image_source, image_model, blender_render_engine, blender_quality, enable_subtitles,
+                 blender_style, concept_image_source, image_model, blender_render_engine, blender_quality, enable_subtitles, fps,
                  status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
                 """,
                 (
                     pid,
@@ -340,6 +342,7 @@ class Database:
                     blender_render_engine,
                     blender_quality,
                     1 if enable_subtitles else 0,
+                    int(fps or 30),
                     now,
                     now,
                 ),
@@ -411,6 +414,7 @@ class Database:
             "blender_render_engine",
             "blender_quality",
             "enable_subtitles",
+            "fps",
             "draft_storyboard_json",
             "script_approved",
             "public_summary",
@@ -482,6 +486,7 @@ class Database:
             "blender_render_engine": (row["blender_render_engine"] if "blender_render_engine" in keys else "") or "CYCLES",
             "blender_quality": (row["blender_quality"] if "blender_quality" in keys else "") or "standard",
             "enable_subtitles": bool(row["enable_subtitles"]) if "enable_subtitles" in keys else True,
+            "fps": int(row["fps"]) if ("fps" in keys and row["fps"]) else (24 if row["paradigm"] == "agent_orchestration" else 30),
             "draft_storyboard": draft_obj,
             "script_approved": bool(row["script_approved"]) if "script_approved" in keys else False,
             "public_summary": row["public_summary"] if "public_summary" in keys else "",

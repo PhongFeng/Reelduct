@@ -206,6 +206,7 @@ export interface ProjectSummary {
   blender_render_engine?: "CYCLES" | "EEVEE";
   blender_quality?: "preview" | "standard" | "cinema";
   enable_subtitles?: boolean;
+  fps?: number;
   codex_thread_id: string | null;
   agy_conversation_id?: string | null;
   qoder_session_id?: string | null;

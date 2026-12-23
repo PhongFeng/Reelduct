@@ -223,6 +223,7 @@ async def create_project(
         blender_render_engine=opts.blender_render_engine,
         blender_quality=opts.blender_quality,
         enable_subtitles=opts.enable_subtitles,
+        fps=opts.fps,
     )
     run = db.create_run(
         project_id=project["id"],
@@ -345,6 +346,7 @@ async def approve_script_and_render(
 
     opts = body.options or GenerationOptions(
         aspect_ratio=project["aspect_ratio"],
+        fps=project.get("fps") or (24 if project["paradigm"] == "agent_orchestration" else 30),
         voice=project["voice"],
         language=project["language"],
         voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
@@ -390,6 +392,7 @@ async def approve_script_and_render(
         blender_render_engine=opts.blender_render_engine,
         blender_quality=opts.blender_quality,
         enable_subtitles=opts.enable_subtitles,
+        fps=opts.fps,
     )
     prompt_text = body.note.strip() or (
         "已审批多模态分镜脚本，请按已锁定分镜调用视频生成模型渲染并封装高清成片。"
@@ -453,6 +456,7 @@ async def send_followup(
             raise HTTPException(status_code=409, detail="当前项目已有任务在执行中，请等待完成或先中止当前任务")
     opts = body.options or GenerationOptions(
         aspect_ratio=project["aspect_ratio"],
+        fps=project.get("fps") or (24 if project["paradigm"] == "agent_orchestration" else 30),
         voice=project["voice"],
         language=project["language"],
         voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
@@ -494,6 +498,7 @@ async def send_followup(
         blender_render_engine=opts.blender_render_engine,
         blender_quality=opts.blender_quality,
         enable_subtitles=opts.enable_subtitles,
+        fps=opts.fps,
     )
     run = db.create_run(
         project_id=project_id,

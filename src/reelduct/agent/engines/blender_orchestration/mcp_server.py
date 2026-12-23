@@ -54,8 +54,8 @@ def _stitch_contact_sheet_pil(tiles: list[dict[str, Any]], out_path: Path, tile_
     return out_path
 
 
-def _image_to_mcp_content(image_path: Path, max_dim: int = 1024) -> ImageContent:
-    """Load and optionally downscale PNG/JPG into standard MCP ImageContent (base64 PNG)."""
+def _image_to_mcp_content(image_path: Path, max_dim: int = 960) -> ImageContent:
+    """Load and downscale preview image into compact JPEG ImageContent for fast multimodal critique."""
     from PIL import Image
     import io
 
@@ -64,9 +64,9 @@ def _image_to_mcp_content(image_path: Path, max_dim: int = 1024) -> ImageContent
         if max(rgb.size) > max_dim:
             rgb.thumbnail((max_dim, max_dim))
         buf = io.BytesIO()
-        rgb.save(buf, format="PNG", optimize=True)
+        rgb.save(buf, format="JPEG", quality=86, optimize=True)
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    return ImageContent(type="image", data=b64, mimeType="image/png")
+    return ImageContent(type="image", data=b64, mimeType="image/jpeg")
 
 
 class BlenderRpcClient:
@@ -225,10 +225,25 @@ def create_blender_mcp_server(
                     "language": lang,
                     "instruct": str(cfg.get("voice_instruct") or ""),
                     "seed": proj_seed,
+                    "output_path": str(wav_path),
                 },
             )
             resp.raise_for_status()
-            wav_path.write_bytes(resp.content)
+            ctype = resp.headers.get("content-type", "").lower()
+            if "json" in ctype or resp.content[:1] == b"{":
+                tts_data = resp.json()
+                src_wav = Path(str(tts_data.get("wav_path") or "")).expanduser()
+                if src_wav.is_file() and src_wav.resolve() != wav_path.resolve():
+                    import shutil
+
+                    shutil.copy2(src_wav, wav_path)
+                elif tts_data.get("wav_base64"):
+                    wav_path.write_bytes(base64.b64decode(str(tts_data["wav_base64"])))
+            else:
+                wav_path.write_bytes(resp.content)
+
+        if not wav_path.is_file() or wav_path.read_bytes()[:4] != b"RIFF":
+            raise RuntimeError(f"Qwen3-TTS 未返回有效 RIFF WAV 文件: {wav_path}")
 
         dur_sec, envelope = compute_wav_duration_and_envelope(wav_path, fps=fps)
         env_path.write_text(json.dumps({"scene_id": safe_id, "fps": fps, "duration_sec": dur_sec, "envelope": envelope}), encoding="utf-8")

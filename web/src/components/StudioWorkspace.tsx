@@ -316,6 +316,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         if (data.project.blender_render_engine) setBlenderRenderEngine(data.project.blender_render_engine);
         if (data.project.blender_quality) setBlenderQuality(data.project.blender_quality);
         if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
+        if (data.project.fps) setBlenderFps(data.project.fps);
       } else {
         if (data.project.cli_backend === "codex" || data.project.cli_backend === "antigravity") {
           setCliBackend(data.project.cli_backend);

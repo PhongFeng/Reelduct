@@ -176,6 +176,25 @@ def default_mcp_server_spec(workspace: Path, socket_path: Path | None) -> McpSer
     )
 
 
+async def _safe_readline(stream: asyncio.StreamReader) -> bytes:
+    """Read one newline-delimited line safely without dying on oversized MCP ImageContent JSONL."""
+    try:
+        return await stream.readline()
+    except ValueError:
+        # Drain chunks until newline or EOF so the child process stdout pipe never stalls
+        chunks: list[bytes] = []
+        while True:
+            chunk = await stream.read(65536)
+            if not chunk:
+                break
+            if b"\n" in chunk:
+                head, _ = chunk.split(b"\n", 1)
+                chunks.append(head)
+                break
+            chunks.append(chunk)
+        return b"".join(chunks) + b"\n"
+
+
 def _summarize_codex_orchestration_event(ev: dict[str, Any]) -> tuple[str | None, str, str, str]:
     etype = str(ev.get("type") or "")
     if etype == "thread.started":
@@ -387,6 +406,7 @@ async def _run_codex_orchestrator(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
+        limit=32 * 1024 * 1024,
         start_new_session=(os.name == "posix"),
     )
     assert proc.stdin and proc.stdout and proc.stderr
@@ -399,7 +419,7 @@ async def _run_codex_orchestrator(
 
     async def _read_stdout() -> None:
         while True:
-            raw = await proc.stdout.readline()  # type: ignore[union-attr]
+            raw = await _safe_readline(proc.stdout)  # type: ignore[arg-type]
             if not raw:
                 break
             line = raw.decode("utf-8", errors="replace").strip()
@@ -505,6 +525,7 @@ async def _run_agy_orchestrator(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
+        limit=32 * 1024 * 1024,
         start_new_session=(os.name == "posix"),
     )
     assert proc.stdout and proc.stderr
@@ -518,7 +539,7 @@ async def _run_agy_orchestrator(
 
     async def _read_stdout() -> None:
         while True:
-            raw = await proc.stdout.readline()  # type: ignore[union-attr]
+            raw = await _safe_readline(proc.stdout)  # type: ignore[arg-type]
             if not raw:
                 break
             line = raw.decode("utf-8", errors="replace").strip()
@@ -631,6 +652,7 @@ async def _run_qoder_orchestrator(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
+        limit=32 * 1024 * 1024,
         start_new_session=(os.name == "posix"),
     )
     assert proc.stdout and proc.stderr
@@ -644,7 +666,7 @@ async def _run_qoder_orchestrator(
 
     async def _read_stdout() -> None:
         while True:
-            raw = await proc.stdout.readline()  # type: ignore[union-attr]
+            raw = await _safe_readline(proc.stdout)  # type: ignore[arg-type]
             if not raw:
                 break
             text = raw.decode("utf-8", errors="replace").strip()
@@ -751,6 +773,7 @@ async def _run_custom_orchestrator(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
+        limit=32 * 1024 * 1024,
         start_new_session=(os.name == "posix"),
     )
     if use_stdin and proc.stdin:
@@ -763,7 +786,7 @@ async def _run_custom_orchestrator(
 
     async def _read_out() -> None:
         while True:
-            raw = await proc.stdout.readline()  # type: ignore[union-attr]
+            raw = await _safe_readline(proc.stdout)  # type: ignore[arg-type]
             if not raw:
                 break
             line = raw.decode("utf-8", errors="replace").strip()
