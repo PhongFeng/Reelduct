@@ -195,6 +195,12 @@ class Database:
             ("projects", "video_model", "TEXT NOT NULL DEFAULT 'happywan'"),
             ("projects", "video_resolution", "TEXT NOT NULL DEFAULT '720P'"),
             ("projects", "native_audio_mode", "TEXT NOT NULL DEFAULT 'native_audio'"),
+            ("projects", "blender_style", "TEXT NOT NULL DEFAULT 'stylized_3d'"),
+            ("projects", "concept_image_source", "TEXT NOT NULL DEFAULT 'auto'"),
+            ("projects", "image_model", "TEXT NOT NULL DEFAULT 'qwen-image-3.0-pro'"),
+            ("projects", "blender_render_engine", "TEXT NOT NULL DEFAULT 'CYCLES'"),
+            ("projects", "blender_quality", "TEXT NOT NULL DEFAULT 'standard'"),
+            ("projects", "enable_subtitles", "INTEGER NOT NULL DEFAULT 1"),
             ("projects", "draft_storyboard_json", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "script_approved", "INTEGER NOT NULL DEFAULT 0"),
             ("projects", "public_summary", "TEXT NOT NULL DEFAULT ''"),
@@ -293,6 +299,12 @@ class Database:
         video_model: str = "happywan",
         video_resolution: str = "720P",
         native_audio_mode: str = "native_audio",
+        blender_style: str = "stylized_3d",
+        concept_image_source: str = "auto",
+        image_model: str = "qwen-image-3.0-pro",
+        blender_render_engine: str = "CYCLES",
+        blender_quality: str = "standard",
+        enable_subtitles: bool = True,
     ) -> dict[str, Any]:
         pid = new_id("prj")
         now = utc_now()
@@ -303,8 +315,9 @@ class Database:
                 (id, title, paradigm, aspect_ratio, voice, language, voice_instruct,
                  cli_backend, model, reasoning_effort,
                  video_provider, video_model, video_resolution, native_audio_mode,
+                 blender_style, concept_image_source, image_model, blender_render_engine, blender_quality, enable_subtitles,
                  status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
                 """,
                 (
                     pid,
@@ -321,6 +334,12 @@ class Database:
                     video_model,
                     video_resolution,
                     native_audio_mode,
+                    blender_style,
+                    concept_image_source,
+                    image_model,
+                    blender_render_engine,
+                    blender_quality,
+                    1 if enable_subtitles else 0,
                     now,
                     now,
                 ),
@@ -386,6 +405,12 @@ class Database:
             "video_model",
             "video_resolution",
             "native_audio_mode",
+            "blender_style",
+            "concept_image_source",
+            "image_model",
+            "blender_render_engine",
+            "blender_quality",
+            "enable_subtitles",
             "draft_storyboard_json",
             "script_approved",
             "public_summary",
@@ -407,6 +432,8 @@ class Database:
             updates["published"] = 1 if updates["published"] else 0
         if "script_approved" in updates:
             updates["script_approved"] = 1 if updates["script_approved"] else 0
+        if "enable_subtitles" in updates:
+            updates["enable_subtitles"] = 1 if updates["enable_subtitles"] else 0
         updates["updated_at"] = utc_now()
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [project_id]
@@ -449,6 +476,12 @@ class Database:
             "video_model": (row["video_model"] if "video_model" in keys else "") or "happywan",
             "video_resolution": (row["video_resolution"] if "video_resolution" in keys else "") or "720P",
             "native_audio_mode": (row["native_audio_mode"] if "native_audio_mode" in keys else "") or "native_audio",
+            "blender_style": (row["blender_style"] if "blender_style" in keys else "") or "stylized_3d",
+            "concept_image_source": (row["concept_image_source"] if "concept_image_source" in keys else "") or "auto",
+            "image_model": (row["image_model"] if "image_model" in keys else "") or "qwen-image-3.0-pro",
+            "blender_render_engine": (row["blender_render_engine"] if "blender_render_engine" in keys else "") or "CYCLES",
+            "blender_quality": (row["blender_quality"] if "blender_quality" in keys else "") or "standard",
+            "enable_subtitles": bool(row["enable_subtitles"]) if "enable_subtitles" in keys else True,
             "draft_storyboard": draft_obj,
             "script_approved": bool(row["script_approved"]) if "script_approved" in keys else False,
             "public_summary": row["public_summary"] if "public_summary" in keys else "",

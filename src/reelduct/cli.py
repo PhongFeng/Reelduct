@@ -91,6 +91,17 @@ def _cmd_tts_anchors(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_blender_mcp(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from reelduct.agent.engines.blender_orchestration.mcp_server import run_blender_mcp_stdio
+
+    return run_blender_mcp_stdio(
+        workspace=Path(args.workspace),
+        socket_path=Path(args.socket) if args.socket else None,
+    )
+
+
 def _cmd_auth_hash(args: argparse.Namespace) -> int:
     password = args.password or getpass.getpass(f"Password for {args.user}: ")
     if not password:
@@ -141,6 +152,11 @@ def main(argv: list[str] | None = None) -> int:
     p_anc.add_argument("--seed", type=int, default=42)
     p_anc.add_argument("--force", action="store_true", help="Regenerate anchors even if already present")
     p_anc.set_defaults(func=_cmd_tts_anchors)
+
+    p_bmcp = sub.add_parser("blender-mcp", help="Run Reelduct Blender 5.3 stdio MCP server for Agent CLIs")
+    p_bmcp.add_argument("--workspace", required=True, help="Project workspace directory")
+    p_bmcp.add_argument("--socket", default=None, help="Path to Blender headless worker Unix domain socket")
+    p_bmcp.set_defaults(func=_cmd_blender_mcp)
 
     p_auth = sub.add_parser("auth-hash", help="Generate scrypt password hash, session secret, and node token")
     p_auth.add_argument("--user", default="admin")

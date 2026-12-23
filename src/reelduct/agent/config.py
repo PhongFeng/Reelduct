@@ -73,6 +73,31 @@ def _discover_native_skill_plugin_dir(agent_home: Path) -> Path:
     return Path(__file__).resolve().parents[3] / "templates" / "native-multimodal" / "plugin"
 
 
+def _discover_blender_bin(agent_home: Path) -> str:
+    env_bin = os.environ.get("REELDUCT_BLENDER_BIN", "").strip()
+    if env_bin:
+        return env_bin
+    for cand in (
+        agent_home / "runtime" / "Blender.app" / "Contents" / "MacOS" / "Blender",
+        Path("/Applications/Blender.app/Contents/MacOS/Blender"),
+        Path("/opt/homebrew/bin/blender"),
+        Path("/usr/local/bin/blender"),
+    ):
+        if cand.is_file():
+            return str(cand)
+    return shutil.which("blender") or str(agent_home / "runtime" / "Blender.app" / "Contents" / "MacOS" / "Blender")
+
+
+def _discover_blender_skills_dir(agent_home: Path) -> Path:
+    env_dir = os.environ.get("REELDUCT_BLENDER_SKILLS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    home_skills = agent_home / "app" / "templates" / "blender-orchestration" / "skills"
+    if home_skills.is_dir():
+        return home_skills
+    return Path(__file__).resolve().parents[3] / "templates" / "blender-orchestration" / "skills"
+
+
 def _load_local_env_kv(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     if not path.is_file():
@@ -101,8 +126,12 @@ class AgentConfig:
     run_timeout_sec: int
     qoder_bin: str = "qoderclicn"
     native_skill_plugin_dir: Path = Path("templates/native-multimodal/plugin")
+    blender_bin: str = ""
+    blender_skills_dir: Path = Path("templates/blender-orchestration/skills")
     video_api_key: str = ""
     video_api_base_url: str = ""
+    asset3d_provider: str = ""
+    asset3d_api_key: str = ""
     bind_interface: str = ""
     server_ip: str = ""
 
@@ -193,10 +222,14 @@ class AgentConfig:
             agy_bin=str(ov.get("agy_bin") or _discover_agy_bin()),
             qoder_bin=str(ov.get("qoder_bin") or _discover_qoder_bin()),
             native_skill_plugin_dir=_discover_native_skill_plugin_dir(agent_home),
+            blender_bin=str(ov.get("blender_bin") or _discover_blender_bin(agent_home)),
+            blender_skills_dir=_discover_blender_skills_dir(agent_home),
             tts_url=str(ov.get("tts_url") or os.environ.get("REELDUCT_TTS_URL") or "http://127.0.0.1:8791").rstrip("/"),
             run_timeout_sec=int(ov.get("run_timeout_sec") or os.environ.get("REELDUCT_RUN_TIMEOUT_SEC") or 900),
             video_api_key=video_api_key,
             video_api_base_url=video_api_base_url,
+            asset3d_provider=str(ov.get("asset3d_provider") or os.environ.get("REELDUCT_ASSET3D_PROVIDER") or "").strip(),
+            asset3d_api_key=str(ov.get("asset3d_api_key") or os.environ.get("REELDUCT_ASSET3D_API_KEY") or "").strip(),
             bind_interface=str(ov.get("bind_interface") or os.environ.get("REELDUCT_BIND_IFACE") or "").strip(),
             server_ip=str(ov.get("server_ip") or os.environ.get("REELDUCT_SERVER_IP") or "").strip(),
         )

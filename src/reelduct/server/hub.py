@@ -356,7 +356,7 @@ class NodeHub:
                 ]
                 run_opts = run["options"] or {}
                 provider_creds: dict[str, str] = {}
-                if run["paradigm"] == "native_multimodal":
+                if run["paradigm"] in ("native_multimodal", "agent_orchestration"):
                     vcfg = self.db.get_provider_setting("direct_video_api")
                     if str(vcfg.get("api_key") or "").strip():
                         provider_creds["api_key"] = str(vcfg["api_key"]).strip()

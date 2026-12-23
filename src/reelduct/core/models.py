@@ -7,18 +7,27 @@ from pydantic import BaseModel, Field
 
 
 AspectRatio = Literal["16:9", "9:16", "3:4"]
-CliBackend = Literal["codex", "antigravity", "qoder"]
+CliBackend = str
 ReasoningEffort = Literal["low", "medium", "high"]
 VideoProvider = Literal["qoder_agent", "direct_api"]
 NativeVideoModel = Literal["happywan", "happywan_prime", "wan", "wan_prime"]
 VideoResolutionTier = Literal["720P", "1080P"]
 NativeAudioMode = Literal["native_audio", "tts_voiceover", "silent"]
+BlenderStyle = Literal["stylized_3d", "mecha_scifi", "product_arch", "lowpoly_explainer"]
+ConceptImageSource = Literal["auto", "codex_native", "token_plan", "skip"]
+ImageModel = Literal["qwen-image-3.0-pro", "wan2.7-image-pro"]
+BlenderRenderEngine = Literal["CYCLES", "EEVEE"]
+BlenderQuality = Literal["preview", "standard", "cinema"]
 RunMode = Literal["script", "render"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 RunStage = Literal[
     "queued",
     "preparing",
     "scripting",
+    "concept",
+    "modeling",
+    "rigging",
+    "animation",
     "codex",
     "tts",
     "rendering",
@@ -179,6 +188,13 @@ class GenerationOptions(BaseModel):
     video_resolution: VideoResolutionTier = "720P"
     native_audio_mode: NativeAudioMode = "native_audio"
     direct_api_model_override: str = ""
+    # Blender 3D MCP / Agent orchestration options
+    blender_style: BlenderStyle = "stylized_3d"
+    concept_image_source: ConceptImageSource = "auto"
+    image_model: ImageModel = "qwen-image-3.0-pro"
+    blender_render_engine: BlenderRenderEngine = "CYCLES"
+    blender_quality: BlenderQuality = "standard"
+    enable_subtitles: bool = True
 
 
 class NodeCapabilities(BaseModel):
@@ -190,6 +206,7 @@ class NodeCapabilities(BaseModel):
     codex_available: bool = False
     codex_version: str = ""
     codex_default_model: str = ""
+    codex_image_gen_available: bool = False
     agy_available: bool = False
     agy_authenticated: bool = False
     agy_version: str = ""
@@ -200,6 +217,12 @@ class NodeCapabilities(BaseModel):
     qoder_videogen_supports_model_arg: bool = False
     direct_video_api_configured: bool = False
     cli_backends: list[CliBackendInfo] = Field(default_factory=list)
+    orchestrator_clis: list[CliBackendInfo] = Field(default_factory=list)
+    blender_available: bool = False
+    blender_version: str = ""
+    blender_metal_ready: bool = False
+    mcp_server_ready: bool = False
+    asset3d_provider_configured: bool = False
     tts_available: bool = False
     tts_model: str = ""
     remotion_ready: bool = False

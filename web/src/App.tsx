@@ -173,7 +173,7 @@ export default function App() {
               </button>
             </div>
             <span className="badge badge-amber" style={{ alignSelf: "flex-start" }}>
-              演进规划中 · 当前已上线「代码程序化视频」与「原生多模态生成」
+              演进规划中 · 当前已上线「代码程序化视频」「原生多模态生成」与「MCP / Agent 编排」
             </span>
             <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.65 }}>{inspectParadigm.summary}</p>
             <div className="kv-line">

@@ -79,7 +79,12 @@ class UpdateVideoApiSettingsRequest(BaseModel):
 
 
 def _check_direct_api_ready(db: Any, paradigm: str, opts: GenerationOptions, mode: str) -> None:
-    if paradigm != "native_multimodal" or mode != "render" or opts.video_provider != "direct_api":
+    if mode != "render":
+        return
+    needs_key = (paradigm == "native_multimodal" and opts.video_provider == "direct_api") or (
+        paradigm == "agent_orchestration" and opts.concept_image_source == "token_plan"
+    )
+    if not needs_key:
         return
     cloud_has_key = bool(db.get_video_api_public_status().get("configured"))
     node_has_key = any(
@@ -88,6 +93,11 @@ def _check_direct_api_ready(db: Any, paradigm: str, opts: GenerationOptions, mod
         if n.get("online")
     )
     if not cloud_has_key and not node_has_key:
+        if paradigm == "agent_orchestration":
+            raise HTTPException(
+                status_code=400,
+                detail="当前选择了「百炼 Token Plan 生图」，但尚未配置直连 API Key。请点击右上角算力节点图标配置，或切换为「自动（Codex 原生生图优先）」。",
+            )
         raise HTTPException(
             status_code=400,
             detail="尚未配置「API Key 直连」凭证。请点击右上角算力节点图标填入阿里云百炼 / Token Plan API Key，或切换为「Qoder Agent (Token Plan)」通道。",
@@ -207,6 +217,12 @@ async def create_project(
         video_model=opts.video_model,
         video_resolution=opts.video_resolution,
         native_audio_mode=opts.native_audio_mode,
+        blender_style=opts.blender_style,
+        concept_image_source=opts.concept_image_source,
+        image_model=opts.image_model,
+        blender_render_engine=opts.blender_render_engine,
+        blender_quality=opts.blender_quality,
+        enable_subtitles=opts.enable_subtitles,
     )
     run = db.create_run(
         project_id=project["id"],
@@ -339,6 +355,12 @@ async def approve_script_and_render(
         video_model=project.get("video_model") or "happywan",
         video_resolution=project.get("video_resolution") or "720P",
         native_audio_mode=project.get("native_audio_mode") or "native_audio",
+        blender_style=project.get("blender_style") or "stylized_3d",
+        concept_image_source=project.get("concept_image_source") or "auto",
+        image_model=project.get("image_model") or "qwen-image-3.0-pro",
+        blender_render_engine=project.get("blender_render_engine") or "CYCLES",
+        blender_quality=project.get("blender_quality") or "standard",
+        enable_subtitles=project.get("enable_subtitles", True),
     )
     if project["paradigm"] == "native_multimodal":
         opts = opts.model_copy(update={"cli_backend": "qoder"})
@@ -362,11 +384,21 @@ async def approve_script_and_render(
         video_model=opts.video_model,
         video_resolution=opts.video_resolution,
         native_audio_mode=opts.native_audio_mode,
+        blender_style=opts.blender_style,
+        concept_image_source=opts.concept_image_source,
+        image_model=opts.image_model,
+        blender_render_engine=opts.blender_render_engine,
+        blender_quality=opts.blender_quality,
+        enable_subtitles=opts.enable_subtitles,
     )
     prompt_text = body.note.strip() or (
         "已审批多模态分镜脚本，请按已锁定分镜调用视频生成模型渲染并封装高清成片。"
         if project["paradigm"] == "native_multimodal"
-        else "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+        else (
+            "已审批 3D 制片蓝图，请按已锁定蓝图执行概念定妆、Blender 5.3 建模与骨骼动画、视觉自检并渲染封装高清成片。"
+            if project["paradigm"] == "agent_orchestration"
+            else "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+        )
     )
     run = db.create_run(
         project_id=project_id,
@@ -431,6 +463,12 @@ async def send_followup(
         video_model=project.get("video_model") or "happywan",
         video_resolution=project.get("video_resolution") or "720P",
         native_audio_mode=project.get("native_audio_mode") or "native_audio",
+        blender_style=project.get("blender_style") or "stylized_3d",
+        concept_image_source=project.get("concept_image_source") or "auto",
+        image_model=project.get("image_model") or "qwen-image-3.0-pro",
+        blender_render_engine=project.get("blender_render_engine") or "CYCLES",
+        blender_quality=project.get("blender_quality") or "standard",
+        enable_subtitles=project.get("enable_subtitles", True),
     )
     if project["paradigm"] == "native_multimodal":
         opts = opts.model_copy(update={"cli_backend": "qoder"})
@@ -450,6 +488,12 @@ async def send_followup(
         video_model=opts.video_model,
         video_resolution=opts.video_resolution,
         native_audio_mode=opts.native_audio_mode,
+        blender_style=opts.blender_style,
+        concept_image_source=opts.concept_image_source,
+        image_model=opts.image_model,
+        blender_render_engine=opts.blender_render_engine,
+        blender_quality=opts.blender_quality,
+        enable_subtitles=opts.enable_subtitles,
     )
     run = db.create_run(
         project_id=project_id,

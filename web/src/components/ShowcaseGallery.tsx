@@ -131,7 +131,7 @@ export const ShowcaseGallery: React.FC<Props> = ({
               <span className="hero-gradient-text">重新定义视频生产</span>
             </h1>
             <p className="hero-desc">
-              Reelduct 是面向真实交付打造的新一代视频制片操作系统。现已上线「代码程序化视频」与「原生多模态生成」双引擎，让脚本先审后拍、画面精准可控、成片持续进化。
+              Reelduct 是面向真实交付打造的新一代视频制片操作系统。现已上线「代码程序化视频」「原生多模态生成」与「MCP / Agent 编排 (Blender 5.3)」三大引擎，让脚本先审后拍、画面精准可控、成片持续进化。
             </p>
             <div className="hero-actions">
               <a href="#showcase" className="btn btn-primary btn-lg">
@@ -335,7 +335,7 @@ export const ShowcaseGallery: React.FC<Props> = ({
             <div>
               <h2 className="section-title">五大视频制作范式架构</h2>
               <p className="section-sub">
-                已上线「代码程序化视频」与「原生多模态生成」双引擎，面向全栈视频生产持续扩展
+                已上线「代码程序化视频」「原生多模态生成」与「MCP / Agent 编排 (Blender 3D)」三大引擎，面向全栈视频生产持续扩展
               </p>
             </div>
           </div>

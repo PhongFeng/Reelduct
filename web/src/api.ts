@@ -60,7 +60,7 @@ export interface CliModelOption {
 }
 
 export interface CliBackendInfo {
-  id: "codex" | "antigravity" | "qoder";
+  id: string;
   label: string;
   available: boolean;
   authenticated: boolean;
@@ -79,6 +79,7 @@ export interface NodeCapabilities {
   codex_available: boolean;
   codex_version: string;
   codex_default_model?: string;
+  codex_image_gen_available?: boolean;
   agy_available?: boolean;
   agy_authenticated?: boolean;
   agy_version?: string;
@@ -89,6 +90,12 @@ export interface NodeCapabilities {
   qoder_videogen_supports_model_arg?: boolean;
   direct_video_api_configured?: boolean;
   cli_backends?: CliBackendInfo[];
+  orchestrator_clis?: CliBackendInfo[];
+  blender_available?: boolean;
+  blender_version?: string;
+  blender_metal_ready?: boolean;
+  mcp_server_ready?: boolean;
+  asset3d_provider_configured?: boolean;
   tts_available: boolean;
   tts_model: string;
   remotion_ready: boolean;
@@ -129,6 +136,7 @@ export interface StoryboardScene {
   visual_plan?: string;
   video_prompt?: string;
   camera_motion?: string;
+  character_action?: string;
   audio_cue?: string;
   duration_sec?: number;
   mode?: "text_to_video" | "first_frame_to_video" | "reference_to_video";
@@ -139,14 +147,39 @@ export interface StoryboardScene {
   [key: string]: unknown;
 }
 
+export interface StoryboardWorldBible {
+  visual_style?: string;
+  lighting_mood?: string;
+  hdri_keywords?: string;
+  environment_plan?: string;
+}
+
+export interface StoryboardConceptAsset {
+  id: string;
+  role?: string;
+  title?: string;
+  prompt: string;
+}
+
+export interface StoryboardCharacterSpec {
+  name: string;
+  parts_breakdown?: string;
+  rig_type?: string;
+  materials?: string;
+}
+
 export interface StoryboardDoc {
   title?: string;
   subtitle?: string;
   paradigm?: string;
+  blender_style?: string;
   visual_style?: string;
   audio_strategy?: string;
   use_anchor_image?: boolean;
   anchor_image_prompt?: string;
+  world_bible?: StoryboardWorldBible;
+  concept_assets?: StoryboardConceptAsset[];
+  characters?: StoryboardCharacterSpec[];
   theme?: Record<string, string>;
   scenes: StoryboardScene[];
   [key: string]: unknown;
@@ -160,13 +193,19 @@ export interface ProjectSummary {
   voice: string;
   language: string;
   voice_instruct: string;
-  cli_backend?: "codex" | "antigravity" | "qoder";
+  cli_backend?: string;
   model?: string;
   reasoning_effort?: "low" | "medium" | "high";
   video_provider?: "qoder_agent" | "direct_api";
   video_model?: "happywan" | "happywan_prime" | "wan" | "wan_prime";
   video_resolution?: "720P" | "1080P";
   native_audio_mode?: "native_audio" | "tts_voiceover" | "silent";
+  blender_style?: "stylized_3d" | "mecha_scifi" | "product_arch" | "lowpoly_explainer";
+  concept_image_source?: "auto" | "codex_native" | "token_plan" | "skip";
+  image_model?: "qwen-image-3.0-pro" | "wan2.7-image-pro";
+  blender_render_engine?: "CYCLES" | "EEVEE";
+  blender_quality?: "preview" | "standard" | "cinema";
+  enable_subtitles?: boolean;
   codex_thread_id: string | null;
   agy_conversation_id?: string | null;
   qoder_session_id?: string | null;
@@ -291,10 +330,11 @@ export interface StudioBootstrap {
 
 export interface RunOptionsPayload {
   aspect_ratio: "16:9" | "9:16" | "3:4";
+  fps?: number;
   voice: string;
   language: string;
   voice_instruct: string;
-  cli_backend: "codex" | "antigravity" | "qoder";
+  cli_backend: string;
   model: string;
   reasoning_effort: "low" | "medium" | "high";
   video_provider?: "qoder_agent" | "direct_api";
@@ -302,6 +342,12 @@ export interface RunOptionsPayload {
   video_resolution?: "720P" | "1080P";
   native_audio_mode?: "native_audio" | "tts_voiceover" | "silent";
   direct_api_model_override?: string;
+  blender_style?: "stylized_3d" | "mecha_scifi" | "product_arch" | "lowpoly_explainer";
+  concept_image_source?: "auto" | "codex_native" | "token_plan" | "skip";
+  image_model?: "qwen-image-3.0-pro" | "wan2.7-image-pro";
+  blender_render_engine?: "CYCLES" | "EEVEE";
+  blender_quality?: "preview" | "standard" | "cinema";
+  enable_subtitles?: boolean;
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {

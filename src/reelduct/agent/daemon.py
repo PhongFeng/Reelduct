@@ -20,6 +20,8 @@ import websockets
 
 from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.base import VideoEngine
+from reelduct.agent.engines.blender_orchestration.cli_adapters import load_custom_orchestrator_clis
+from reelduct.agent.engines.blender_orchestration.engine import BlenderOrchestrationEngine
 from reelduct.agent.engines.native_multimodal.engine import NativeMultimodalEngine
 from reelduct.agent.engines.programmatic.engine import ProgrammaticVideoEngine
 from reelduct.agent.evolution import EvolutionMemory
@@ -119,6 +121,7 @@ class ReelductAgentDaemon:
             "native_multimodal": NativeMultimodalEngine(
                 config, self.memory, videogen_supports_model_arg=supports_model_arg
             ),
+            "agent_orchestration": BlenderOrchestrationEngine(config, self.memory),
         }
         self._busy_run_id: str | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
@@ -132,6 +135,7 @@ class ReelductAgentDaemon:
 
         codex_ok = False
         codex_ver = ""
+        codex_image_gen = False
         codex_default_model, codex_models = _read_codex_models()
         codex_auth = (Path.home() / ".codex" / "auth.json").is_file()
         if Path(self.config.codex_bin).is_file() or shutil.which(self.config.codex_bin, path=env.get("PATH")):
@@ -147,6 +151,25 @@ class ReelductAgentDaemon:
                 if proc.returncode == 0:
                     codex_ok = True
                     codex_ver = out.decode("utf-8", errors="replace").strip().splitlines()[0][:60]
+            except Exception:
+                pass
+        if codex_ok:
+            try:
+                p_feat = await asyncio.create_subprocess_exec(
+                    self.config.codex_bin,
+                    "features",
+                    "list",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    env=env,
+                )
+                f_out, _ = await asyncio.wait_for(p_feat.communicate(), timeout=5)
+                if p_feat.returncode == 0:
+                    for fline in f_out.decode("utf-8", errors="replace").splitlines():
+                        parts = fline.split()
+                        if len(parts) >= 3 and parts[0] == "image_generation" and parts[-1].lower() == "true":
+                            codex_image_gen = True
+                            break
             except Exception:
                 pass
 
@@ -356,6 +379,40 @@ class ReelductAgentDaemon:
             shutil.which("ffprobe", path=env.get("PATH"))
         )
 
+        blender_ok = False
+        blender_ver = ""
+        blender_resolved = (
+            self.config.blender_bin
+            if self.config.blender_bin and Path(self.config.blender_bin).is_file()
+            else shutil.which(self.config.blender_bin or "blender", path=env.get("PATH"))
+        )
+        if blender_resolved:
+            try:
+                p_bl = await asyncio.create_subprocess_exec(
+                    blender_resolved,
+                    "--version",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                )
+                b_out, _ = await asyncio.wait_for(p_bl.communicate(), timeout=6)
+                if p_bl.returncode == 0:
+                    blender_ok = True
+                    blender_ver = b_out.decode("utf-8", errors="replace").strip().splitlines()[0][:60]
+            except Exception:
+                pass
+        blender_metal = bool(blender_ok and platform.system() == "Darwin" and platform.machine() == "arm64")
+
+        try:
+            import mcp  # noqa: F401
+
+            mcp_ready = True
+        except Exception:
+            mcp_ready = False
+
+        _, custom_cli_infos = load_custom_orchestrator_clis(self.config.agent_home, env)
+        orchestrator_clis = [*cli_backends, *custom_cli_infos]
+
         return NodeCapabilities(
             hostname=socket.gethostname(),
             platform=f"{platform.system()} {platform.machine()}",
@@ -365,6 +422,7 @@ class ReelductAgentDaemon:
             codex_available=codex_ok,
             codex_version=codex_ver,
             codex_default_model=codex_default_model,
+            codex_image_gen_available=codex_image_gen,
             agy_available=agy_ok,
             agy_authenticated=agy_auth,
             agy_version=agy_ver,
@@ -375,6 +433,12 @@ class ReelductAgentDaemon:
             qoder_videogen_supports_model_arg=qoder_videogen_model_arg,
             direct_video_api_configured=bool(self.config.video_api_key),
             cli_backends=cli_backends,
+            orchestrator_clis=orchestrator_clis,
+            blender_available=blender_ok,
+            blender_version=blender_ver,
+            blender_metal_ready=blender_metal,
+            mcp_server_ready=mcp_ready,
+            asset3d_provider_configured=bool(self.config.asset3d_api_key and self.config.asset3d_provider),
             tts_available=tts_ok,
             tts_model=tts_model,
             remotion_ready=remotion_ready,

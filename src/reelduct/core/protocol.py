@@ -34,7 +34,21 @@ class RunEventMessage(BaseModel):
     run_id: str
     project_id: str
     stage: RunStage
-    kind: Literal["status", "codex", "command", "tts", "videogen", "render", "qc", "upload", "log", "error"] = "log"
+    kind: Literal[
+        "status",
+        "codex",
+        "command",
+        "tts",
+        "videogen",
+        "concept",
+        "mcp",
+        "blender",
+        "render",
+        "qc",
+        "upload",
+        "log",
+        "error",
+    ] = "log"
     title: str = ""
     detail: str = ""
     progress: float | None = Field(default=None, ge=0.0, le=1.0)

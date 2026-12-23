@@ -175,6 +175,7 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                       <div>
                         Codex CLI：{c.codex_available ? `就绪 (${c.codex_version || "ok"})` : "未就绪"}
                         {c.codex_default_model ? ` · 默认模型 ${c.codex_default_model}` : ""}
+                        {c.codex_image_gen_available ? " · 原生生图可用" : ""}
                       </div>
                       <div>
                         Antigravity CLI (agy)：
@@ -183,6 +184,14 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                             ? `已登录就绪 (${c.agy_version || "ok"})`
                             : `已安装 (${c.agy_version || "ok"}) · 待执行 agy login 授权`
                           : "未安装"}
+                      </div>
+                      <div>
+                        Blender 3D / MCP：
+                        {c.blender_available
+                          ? `${c.blender_version || "Blender 就绪"}${c.blender_metal_ready ? " · Metal GPU" : ""}`
+                          : "未安装"}
+                        {" / "}
+                        {c.mcp_server_ready ? "Blender MCP 就绪" : "MCP 未就绪"}
                       </div>
                       <div>本地 Qwen3-TTS：{c.tts_available ? `就绪 (${c.tts_model || "MLX"})` : "未就绪"}</div>
                       <div>Remotion / FFmpeg：{c.remotion_ready ? "模板预热完成" : "未预热"} / {c.ffmpeg_available ? "FFmpeg 就绪" : "缺失"}</div>

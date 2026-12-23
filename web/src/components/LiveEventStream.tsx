@@ -11,10 +11,14 @@ interface Props {
 const STAGE_LABEL: Record<string, string> = {
   queued: "排队中",
   preparing: "准备工作区",
-  scripting: "脚本策划中",
-  codex: "Agent 执行中",
+  scripting: "脚本 / 蓝图策划",
+  concept: "概念参考图定妆",
+  modeling: "3D 场景与角色建模",
+  rigging: "骨骼绑定",
+  animation: "关键帧动画与自检",
+  codex: "导演 Agent 执行中",
   tts: "Qwen3-TTS 语音合成",
-  rendering: "视频生成与封装",
+  rendering: "渲染与成片封装",
   qc: "确定性质量门禁",
   uploading: "上传成片",
   done: "已完成",
@@ -26,6 +30,7 @@ function formatBackendLabel(cliBackend?: string): string {
   if (cliBackend === "antigravity") return "Antigravity CLI";
   if (cliBackend === "qoder") return "Qoder CN CLI";
   if (cliBackend === "direct_api") return "API Key 直连";
+  if (cliBackend && cliBackend !== "codex") return cliBackend;
   return "Codex CLI";
 }
 
