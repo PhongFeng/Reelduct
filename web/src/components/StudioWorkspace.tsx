@@ -122,7 +122,25 @@ const VIDEO_EDITING_STARTERS = [
   },
 ];
 
-const PUBLIC_TAGS = ["视频增强", "3D 动画", "产品演示", "科技科普", "数据简报", "广告短片", "影视概念", "品牌宣发", "创意动画"];
+const DIGITAL_HUMAN_STARTERS = [
+  {
+    title: "科技演播室 AI 产品口播",
+    prompt:
+      "在现代科技演播室里，数字人主播向观众挥手打招呼并介绍 Reelduct 如何用 Google GNM 骨骼表情驱动与 Blender 5.3 实时渲染打造可复用 3D 数字人，提到「人工智能」和「三大核心能力」时配合手势指向背后 LED 大屏与计数手势，最后微笑致谢。",
+  },
+  {
+    title: "温暖办公室行业洞察复讲",
+    prompt:
+      "复用现有数字人主播切换至温暖书架办公室场景，以亲切自然的语气分享「2026 年 AI 视频制片的三个确定性趋势」，开场微微点头微笑，讲解重点观点时使用开放式双手强调手势，全程精准中文口型同步与底部清晰字幕。",
+  },
+  {
+    title: "极简发布会双机位宣讲",
+    prompt:
+      "在极简发布会暗调舞台前采用双机位中景/近景切换，数字人主播干练介绍全新一代本地算力 AI 制片工作站：零云端排队、声纹高度一致、跨场景角色资产长期复用，节奏明快有感染力。",
+  },
+];
+
+const PUBLIC_TAGS = ["数字人口播", "视频增强", "3D 动画", "产品演示", "科技科普", "数据简报", "广告短片", "影视概念", "品牌宣发", "创意动画"];
 
 const PROJECT_STATUS_META: Record<string, { label: string; dot: string; badge: string }> = {
   script_review: { label: "脚本待审批", dot: "dot-amber", badge: "badge-amber" },
@@ -184,6 +202,7 @@ function formatParadigmShort(paradigm: string): string {
   if (paradigm === "native_multimodal") return "原生多模态";
   if (paradigm === "agent_orchestration") return "Blender 3D";
   if (paradigm === "video_editing") return "视频编辑";
+  if (paradigm === "digital_human") return "数字人";
   return "代码视频";
 }
 
@@ -260,6 +279,20 @@ export const StudioWorkspace: React.FC<Props> = ({
   >("enhance_original");
   const [subtitleStyle, setSubtitleStyle] = useState<"clean_zh" | "viral_bold" | "bilingual" | "none">("clean_zh");
 
+  // Digital Human (Google GNM v4 + Blender 5.3) state
+  const [avatarId, setAvatarId] = useState("presenter_001");
+  const [createNewAvatar, setCreateNewAvatar] = useState(false);
+  const [avatarCreatePrompt, setAvatarCreatePrompt] = useState("");
+  const [avatarGender, setAvatarGender] = useState<"female" | "male" | "neutral">("female");
+  const [avatarOutfit, setAvatarOutfit] = useState("smart_casual");
+  const [dhSceneTemplate, setDhSceneTemplate] = useState<"tech_studio" | "warm_office" | "minimal_stage" | "custom">("tech_studio");
+  const [dhScenePrompt, setDhScenePrompt] = useState("");
+  const [dhFraming, setDhFraming] = useState<"half_body" | "close_up" | "dynamic_multicam">("half_body");
+  const [dhRenderEngine, setDhRenderEngine] = useState<"CYCLES" | "EEVEE">("EEVEE");
+  const [dhQuality, setDhQuality] = useState<"preview" | "standard" | "cinema">("standard");
+  const [dhFps, setDhFps] = useState<number>(24);
+  const [dhSpeechSpeed, setDhSpeechSpeed] = useState<number>(1.0);
+
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
   const [savingScript, setSavingScript] = useState(false);
@@ -289,6 +322,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const isNative = activeParadigm === "native_multimodal";
   const isOrchestration = activeParadigm === "agent_orchestration";
   const isEditing = activeParadigm === "video_editing";
+  const isDigitalHuman = activeParadigm === "digital_human";
   const videoModelsList = nativeVideoModels.length > 0 ? nativeVideoModels : DEFAULT_NATIVE_MODELS;
 
   const onlineNode = nodes.find((n) => n.online) || nodes[0] || null;
@@ -298,8 +332,10 @@ export const StudioWorkspace: React.FC<Props> = ({
     onlineNode?.capabilities?.orchestrator_clis && onlineNode.capabilities.orchestrator_clis.length > 0
       ? onlineNode.capabilities.orchestrator_clis
       : cliBackends;
-  const activeCliPool = isOrchestration || isEditing ? orchestratorClis : cliBackends;
+  const activeCliPool = isOrchestration || isEditing || isDigitalHuman ? orchestratorClis : cliBackends;
   const downloaderPlugins = onlineNode?.capabilities?.downloader_plugins || [];
+  const nodeAvatars = onlineNode?.capabilities?.avatars || [];
+  const selectedAvatarExists = nodeAvatars.some((a) => a.id === avatarId);
   const activeBackendInfo = activeCliPool.find((b) => b.id === cliBackend) || null;
   const qoderBackendInfo = cliBackends.find((b) => b.id === "qoder") || null;
   const availableModels = activeBackendInfo?.models || [];
@@ -323,7 +359,8 @@ export const StudioWorkspace: React.FC<Props> = ({
       selectedParadigm !== "programmatic_code" &&
       selectedParadigm !== "native_multimodal" &&
       selectedParadigm !== "agent_orchestration" &&
-      selectedParadigm !== "video_editing"
+      selectedParadigm !== "video_editing" &&
+      selectedParadigm !== "digital_human"
     ) {
       return;
     }
@@ -379,6 +416,23 @@ export const StudioWorkspace: React.FC<Props> = ({
         setAutoRemoveSilence(Boolean(data.project.auto_remove_silence));
         if (data.project.edit_audio_mode) setEditAudioMode(data.project.edit_audio_mode);
         if (data.project.subtitle_style) setSubtitleStyle(data.project.subtitle_style);
+      } else if (data.project.paradigm === "digital_human") {
+        setCliBackend(data.project.cli_backend || "codex");
+        setModel(data.project.model || "");
+        if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
+        setAvatarId(data.project.avatar_id || "presenter_001");
+        setCreateNewAvatar(false);
+        setAvatarCreatePrompt(data.project.avatar_create_prompt || "");
+        if (data.project.avatar_gender) setAvatarGender(data.project.avatar_gender);
+        setAvatarOutfit(data.project.avatar_outfit || "smart_casual");
+        if (data.project.dh_scene_template) setDhSceneTemplate(data.project.dh_scene_template);
+        setDhScenePrompt(data.project.dh_scene_prompt || "");
+        if (data.project.dh_framing) setDhFraming(data.project.dh_framing);
+        if (data.project.dh_render_engine) setDhRenderEngine(data.project.dh_render_engine);
+        if (data.project.dh_quality) setDhQuality(data.project.dh_quality);
+        if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
+        if (data.project.fps) setDhFps(data.project.fps);
+        if (data.project.dh_speech_speed) setDhSpeechSpeed(data.project.dh_speech_speed);
       } else {
         if (data.project.cli_backend === "codex" || data.project.cli_backend === "antigravity") {
           setCliBackend(data.project.cli_backend);
@@ -402,7 +456,8 @@ export const StudioWorkspace: React.FC<Props> = ({
         data.artifacts.length > 0 &&
           (data.project.paradigm === "programmatic_code" ||
             data.project.paradigm === "agent_orchestration" ||
-            data.project.paradigm === "video_editing")
+            data.project.paradigm === "video_editing" ||
+            data.project.paradigm === "digital_human")
           ? "render"
           : "script"
       );
@@ -536,6 +591,29 @@ export const StudioWorkspace: React.FC<Props> = ({
         subtitle_style: subtitleStyle,
       };
     }
+    if (isDigitalHuman) {
+      return {
+        aspect_ratio: aspectRatio,
+        fps: dhFps,
+        voice,
+        language: selectedVoiceObj?.language || "Chinese",
+        voice_instruct: voiceInstruct,
+        cli_backend: cliBackend || "codex",
+        model,
+        reasoning_effort: reasoningEffort,
+        enable_subtitles: enableSubtitles,
+        avatar_id: avatarId.trim() || "presenter_001",
+        avatar_create_prompt: avatarCreatePrompt.trim(),
+        avatar_gender: avatarGender,
+        avatar_outfit: avatarOutfit,
+        dh_scene_template: dhSceneTemplate,
+        dh_scene_prompt: dhSceneTemplate === "custom" ? dhScenePrompt.trim() : "",
+        dh_framing: dhFraming,
+        dh_render_engine: dhRenderEngine,
+        dh_quality: dhQuality,
+        dh_speech_speed: dhSpeechSpeed,
+      };
+    }
     return {
       aspect_ratio: aspectRatio,
       voice,
@@ -659,8 +737,15 @@ export const StudioWorkspace: React.FC<Props> = ({
   const updateDraftScene = (idx: number, field: keyof StoryboardScene, value: string | number) => {
     setDraftDoc((prev) => {
       if (!prev) return prev;
-      const scenes = prev.scenes.map((sc, i) => (i === idx ? { ...sc, [field]: value } : sc));
-      return { ...prev, scenes };
+      const scenes = prev.scenes.map((sc, i) => {
+        if (i !== idx) return sc;
+        const next: StoryboardScene = { ...sc, [field]: value };
+        if (isDigitalHuman && field === "narration") {
+          next.text = String(value);
+        }
+        return next;
+      });
+      return isDigitalHuman ? { ...prev, scenes, performance: scenes } : { ...prev, scenes };
     });
   };
 
@@ -690,6 +775,18 @@ export const StudioWorkspace: React.FC<Props> = ({
             narration: "",
             visual_plan: "",
           }
+        : isDigitalHuman
+        ? {
+            id: `perf_${String(nextIdx).padStart(2, "0")}`,
+            title: `段落 ${nextIdx}`,
+            text: "",
+            narration: "",
+            expression: { smile: 0.45 },
+            gaze: "camera",
+            actions: [],
+            camera: "medium_shot",
+            visual_plan: `景别 ${dhFraming} · 视线 camera`,
+          }
         : {
             id: `scene_${String(nextIdx).padStart(2, "0")}`,
             title: `第 ${nextIdx} 幕`,
@@ -700,21 +797,23 @@ export const StudioWorkspace: React.FC<Props> = ({
             instruct: voiceInstruct,
             pauseAfterSec: 0.4,
           };
-      return { ...prev, scenes: [...prev.scenes, nextScene] };
+      const nextScenes = [...prev.scenes, nextScene];
+      return isDigitalHuman ? { ...prev, scenes: nextScenes, performance: nextScenes } : { ...prev, scenes: nextScenes };
     });
   };
 
   const removeDraftScene = (idx: number) => {
     setDraftDoc((prev) => {
       if (!prev || prev.scenes.length <= 1) return prev;
-      return { ...prev, scenes: prev.scenes.filter((_, i) => i !== idx) };
+      const nextScenes = prev.scenes.filter((_, i) => i !== idx);
+      return isDigitalHuman ? { ...prev, scenes: nextScenes, performance: nextScenes } : { ...prev, scenes: nextScenes };
     });
   };
 
   const openPublishDialog = () => {
     if (!detail) return;
     setPubTitle(detail.project.title);
-    setPubTag(detail.project.public_tag || (isNative ? "广告短片" : "产品演示"));
+    setPubTag(detail.project.public_tag || (isNative ? "广告短片" : isDigitalHuman ? "数字人口播" : "产品演示"));
     setPubSummary(detail.project.public_summary || "");
     setShowPublishModal(true);
   };
@@ -768,6 +867,8 @@ export const StudioWorkspace: React.FC<Props> = ({
     ? ORCHESTRATION_STARTERS
     : isEditing
     ? VIDEO_EDITING_STARTERS
+    : isDigitalHuman
+    ? DIGITAL_HUMAN_STARTERS
     : PROGRAMMATIC_STARTERS;
 
   return (
@@ -857,6 +958,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                           ? p.blender_render_engine || "CYCLES"
                           : p.paradigm === "video_editing"
                           ? p.color_grade_preset || "natural_clean"
+                          : p.paradigm === "digital_human"
+                          ? `${p.avatar_id || "presenter_001"} · ${p.dh_scene_template || "tech_studio"}`
                           : p.voice}
                       </span>
                       <span className={`badge ${sm.badge}`} style={{ padding: "1px 6px", fontSize: 10.5 }}>
@@ -890,6 +993,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ? "新建 Blender 3D 编排视频"
                   : isEditing
                   ? "新建视频编辑与增强任务"
+                  : isDigitalHuman
+                  ? "新建数字人驱动视频"
                   : "新建代码程序化视频"}
               </strong>
               {statusMeta && (
@@ -1309,6 +1414,175 @@ export const StudioWorkspace: React.FC<Props> = ({
                 自动去静音
               </label>
             </div>
+          ) : isDigitalHuman ? (
+            <div className="studio-toolbar">
+              <label className="field-inline">
+                导演 CLI
+                <select
+                  className="select"
+                  value={cliBackend}
+                  onChange={(e) => {
+                    setCliBackend(e.target.value);
+                    setModel("");
+                  }}
+                >
+                  {(orchestratorClis.length > 0
+                    ? orchestratorClis
+                    : [
+                        { id: "codex", label: "Codex CLI" },
+                        { id: "antigravity", label: "Antigravity CLI (agy)" },
+                        { id: "qoder", label: "Qoder CN CLI" },
+                      ]
+                  ).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                模型
+                <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                  <option value="">
+                    默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
+                  </option>
+                  {availableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label} ({m.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                数字人角色
+                <select
+                  className="select"
+                  value={createNewAvatar ? "__new__" : avatarId}
+                  onChange={(e) => {
+                    if (e.target.value === "__new__") {
+                      setCreateNewAvatar(true);
+                      setAvatarId(`presenter_${String(nodeAvatars.length + 1).padStart(3, "0")}`);
+                    } else {
+                      setCreateNewAvatar(false);
+                      setAvatarId(e.target.value);
+                      const found = nodeAvatars.find((a) => a.id === e.target.value);
+                      if (found) {
+                        setAvatarGender(found.gender);
+                        setAvatarOutfit(found.outfit);
+                        if (found.default_voice) setVoice(found.default_voice);
+                      }
+                    }
+                  }}
+                >
+                  {nodeAvatars.map((av) => (
+                    <option key={av.id} value={av.id}>
+                      {av.name} ({av.id}) · 已缓存复用
+                    </option>
+                  ))}
+                  {!nodeAvatars.some((a) => a.id === "presenter_001") && (
+                    <option value="presenter_001">presenter_001 (默认科技主播 · 首次构建)</option>
+                  )}
+                  <option value="__new__">+ 新建定制数字人</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                演播场景
+                <select
+                  className="select"
+                  value={dhSceneTemplate}
+                  onChange={(e) =>
+                    setDhSceneTemplate(
+                      e.target.value as "tech_studio" | "warm_office" | "minimal_stage" | "custom"
+                    )
+                  }
+                >
+                  <option value="tech_studio">现代科技演播室 (含 LED 屏)</option>
+                  <option value="warm_office">温暖书架办公室</option>
+                  <option value="minimal_stage">极简发布会暗调舞台</option>
+                  <option value="custom">自定义 3D 场景</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                景别运镜
+                <select
+                  className="select"
+                  value={dhFraming}
+                  onChange={(e) =>
+                    setDhFraming(e.target.value as "half_body" | "close_up" | "dynamic_multicam")
+                  }
+                >
+                  <option value="half_body">半身主播中景</option>
+                  <option value="close_up">人物口型特写</option>
+                  <option value="dynamic_multicam">双机位动态切换</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                渲染引擎
+                <select
+                  className="select"
+                  value={dhRenderEngine}
+                  onChange={(e) => setDhRenderEngine(e.target.value as "CYCLES" | "EEVEE")}
+                >
+                  <option value="EEVEE">EEVEE Metal (实时极速推荐)</option>
+                  <option value="CYCLES">Cycles Metal GPU (电影光影)</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                画质
+                <select
+                  className="select"
+                  value={dhQuality}
+                  onChange={(e) => setDhQuality(e.target.value as "preview" | "standard" | "cinema")}
+                >
+                  <option value="preview">快速预览 (720p)</option>
+                  <option value="standard">标准成片 (720p 精渲)</option>
+                  <option value="cinema">1080p 精渲</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                比例
+                <select
+                  className="select"
+                  value={aspectRatio}
+                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                >
+                  {aspectRatios.map((a) => (
+                    <option key={a.ratio} value={a.ratio}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                帧率
+                <select
+                  className="select"
+                  value={dhFps}
+                  onChange={(e) => setDhFps(Number(e.target.value))}
+                >
+                  <option value={24}>24 fps (推荐)</option>
+                  <option value={30}>30 fps (流畅)</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                音色
+                <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline" style={{ cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={enableSubtitles}
+                  onChange={(e) => setEnableSubtitles(e.target.checked)}
+                />
+                中文字幕
+              </label>
+            </div>
           ) : (
             <div className="studio-toolbar">
               <label className="field-inline">
@@ -1447,6 +1721,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                       ? "Blender 5.3 · 5 阶段 3D MCP 制片"
                       : isEditing
                       ? "Ghost-Downloader-3 + 本地后期增强闭环"
+                      : isDigitalHuman
+                      ? "Google GNM v4 + Blender 5.3 · 可复用数字人闭环"
                       : "两阶段可控流程"}
                   </span>
                   <span>
@@ -1456,6 +1732,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                       ? "第一步由总导演 CLI 策划 3D 世界观、概念图、角色骨骼与分镜运镜 → 审批锁定后通过 Blender 5.3 MCP 自动完成配音定帧、概念生图、3D 建模与视觉自检、骨骼动画与 6 宫格审查、Metal GPU 渲染成片。"
                       : isEditing
                       ? "第一步在下方粘贴视频链接（默认由可插拔 Ghost-Downloader-3 多线程下载）或上传本地视频 → 算力节点自动执行原片体检、抽帧拼图与 mlx-whisper 语音识别，由 Codex (gpt-6.3-astra) 输出可审阅剪辑蓝图 → 审批后调用本地后期 MCP 执行精剪、画幅重构、调色、字幕、Before/After 视觉自检与高清封装。"
+                      : isDigitalHuman
+                      ? "第一步由 Codex CLI 策划口播台词、表情、关键词锚定手势与 LED 大屏内容 → 审批锁定后，基于 Google GNM v4 (64 骨骼 + 383 维面部) 与 Blender 5.3 构建/复用永久角色资产，经 Qwen3-TTS 与 mlx-whisper + pypinyin 音素强对齐、6 宫格口型手势自检并由 Metal GPU 渲染成片。"
                       : "第一步先生成分镜与口语脚本（不限时长，按内容自然编排）→ 审阅满意后一键审批再合成语音并渲染成片。"}
                   </span>
                 </div>
@@ -1486,6 +1764,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                           ? "3D 制片蓝图已就绪，等待你的审批"
                           : isEditing
                           ? "视频编辑与增强方案已就绪，等待你的审批"
+                          : isDigitalHuman
+                          ? "数字人表演蓝图已就绪，等待你的审批"
                           : "分镜脚本已就绪，等待你的审批"}
                       </strong>
                       <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
@@ -1499,6 +1779,10 @@ export const StudioWorkspace: React.FC<Props> = ({
                             } 个 3D 角色规划 · ${blenderRenderEngine} (${blenderQuality}) · 约 ${totalNarrationChars} 字旁白`
                           : isEditing
                           ? `共 ${activeStoryboard!.scenes.length} 个剪辑片段 · 目标画幅 ${aspectRatio} · 调色 ${colorGradePreset} · 字幕 ${subtitleStyle}`
+                          : isDigitalHuman
+                          ? `共 ${activeStoryboard!.scenes.length} 段台词 · 角色 ${avatarId} (${
+                              selectedAvatarExists ? "复用缓存资产" : "首次 GNM 构建"
+                            }) · 场景 ${dhSceneTemplate} · ${dhRenderEngine} · 约 ${totalNarrationChars} 字口播`
                           : `共 ${activeStoryboard!.scenes.length} 幕 · 约 ${totalNarrationChars} 字旁白（成片时长将按真实语速自然生成）`}
                       </div>
                     </div>
@@ -1674,6 +1958,88 @@ export const StudioWorkspace: React.FC<Props> = ({
                 )}
               </div>
             )}
+            {isDigitalHuman && !detail && (
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  border: "1px solid var(--border)",
+                  background: "var(--surface-2)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                {selectedAvatarExists && !createNewAvatar ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                    <span className="badge badge-active">已命中可复用数字人</span>
+                    <strong>{avatarId}</strong>
+                    <span style={{ color: "var(--muted)" }}>
+                      直接加载 <code>character.blend</code> 跨场景演绎，免重复构建角色
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span className="badge badge-accent">首次构建 GNM 数字人资产（构建后自动入库永久复用）</span>
+                      <label className="field-inline" style={{ fontSize: 11.5 }}>
+                        角色 ID
+                        <input
+                          className="input"
+                          style={{ width: 130, fontSize: 12, padding: "4px 8px" }}
+                          value={avatarId}
+                          onChange={(e) => setAvatarId(e.target.value)}
+                          placeholder="presenter_001"
+                        />
+                      </label>
+                      <label className="field-inline" style={{ fontSize: 11.5 }}>
+                        性别
+                        <select
+                          className="select"
+                          style={{ fontSize: 11.5 }}
+                          value={avatarGender}
+                          onChange={(e) => setAvatarGender(e.target.value as "female" | "male" | "neutral")}
+                        >
+                          <option value="female">女性主播</option>
+                          <option value="male">男性主播</option>
+                          <option value="neutral">中性形象</option>
+                        </select>
+                      </label>
+                      <label className="field-inline" style={{ fontSize: 11.5 }}>
+                        穿搭预设
+                        <select
+                          className="select"
+                          style={{ fontSize: 11.5 }}
+                          value={avatarOutfit}
+                          onChange={(e) => setAvatarOutfit(e.target.value)}
+                        >
+                          <option value="smart_casual">职场休闲西装</option>
+                          <option value="formal_suit">正式商务西装</option>
+                          <option value="tech_hoodie">科技极客卫衣</option>
+                          <option value="sweater">温暖针织衫</option>
+                        </select>
+                      </label>
+                    </div>
+                    <input
+                      className="input"
+                      style={{ fontSize: 12 }}
+                      placeholder="可选：定制数字人发型、服装细节与气质（如：齐肩黑直发、藏蓝西装外套配白内搭、温和知性科技主播）"
+                      value={avatarCreatePrompt}
+                      onChange={(e) => setAvatarCreatePrompt(e.target.value)}
+                    />
+                  </>
+                )}
+                {dhSceneTemplate === "custom" && (
+                  <input
+                    className="input"
+                    style={{ fontSize: 12 }}
+                    placeholder="描述自定义 3D 演播场景（如：高空落地窗城市夜景演播厅、木质书架与绿植、背后一块发光数据大屏）"
+                    value={dhScenePrompt}
+                    onChange={(e) => setDhScenePrompt(e.target.value)}
+                  />
+                )}
+              </div>
+            )}
             {!isNative && (!isEditing || editAudioMode === "dub_replace" || editAudioMode === "voiceover_duck") && (
               <input
                 className="input"
@@ -1693,6 +2059,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                     ? "描述你想制作的 3D 动画主题、角色形象、场景氛围与动作故事，第一步将输出 3D 世界观、概念图计划、角色骨骼与分镜蓝图供你审批..."
                     : isEditing
                     ? "描述你想对源视频执行的编辑与增强要求（如：剪掉静音停顿、暖调电影感调色、转 9:16 竖屏、去右上角水印、加中文字幕或重配解说）..."
+                    : isDigitalHuman
+                    ? "输入数字人要播报的主题、口播文案要点、表情情绪与手势提示（如：开场挥手问好、讲到「核心亮点」时指向大屏并强调），第一步将先输出表演蓝图供你审批..."
                     : "描述你想制作的视频主题、核心观点与风格（无需填时长），第一步将先输出分镜脚本供你审批..."
                   : followupMode === "script"
                   ? isNative
@@ -1701,11 +2069,15 @@ export const StudioWorkspace: React.FC<Props> = ({
                     ? "输入对当前 3D 蓝图的修改意见（如：把主角配色改成白橙、增加第 3 幕特写运镜）..."
                     : isEditing
                     ? "输入对当前剪辑与增强蓝图的修改意见（如：只保留前 12 秒、把字幕改为醒目大字、切换冷调科技滤镜）..."
+                    : isDigitalHuman
+                    ? "输入对当前数字人表演蓝图的修改意见（如：把第 2 段文案写得更口语化、在「AI 制片」关键词加上指向大屏手势）..."
                     : "输入对当前分镜脚本的修改意见（如：增加一幕数据对比、把第 2 幕旁白写得更口语化）..."
                   : isOrchestration
                   ? "输入对当前 Blender 3D 场景/角色/灯光/运镜的增量修改意见，将直接加载现有 scene.blend 局部精修并重渲..."
                   : isEditing
                   ? "输入对当前成片的进一步后期微调指令（如：再提高一点亮度、把字幕字号调大、改为 9:16 竖屏），将直接复用本地源视频重编成片..."
+                  : isDigitalHuman
+                  ? "输入对当前数字人画面/灯光/手势/机位的增量微调意见，将直接加载现有角色与场景重烘重渲..."
                   : "输入对当前视频画面的迭代要求，将基于现有工程重新生成..."
               }
               value={prompt}
@@ -1753,10 +2125,14 @@ export const StudioWorkspace: React.FC<Props> = ({
                   : !detail
                   ? isEditing
                     ? "下载分析并生成方案"
+                    : isDigitalHuman
+                    ? "生成数字人表演蓝图"
                     : "生成视频脚本"
                   : followupMode === "script"
                   ? isEditing
                     ? "更新增强方案"
+                    : isDigitalHuman
+                    ? "更新表演蓝图"
                     : "更新脚本"
                   : "生成新版本"}
               </button>
@@ -1828,8 +2204,10 @@ export const StudioWorkspace: React.FC<Props> = ({
                   onClick={() => setInspectorTab("storyboard")}
                 >
                   <FileText size={13} style={{ marginRight: 5, verticalAlign: -2 }} />
-                  {isEditing ? "剪辑增强方案" : "分镜脚本"}
-                  {hasStoryboard ? ` (${activeStoryboard!.scenes.length} ${isNative ? "镜" : isEditing ? "段" : "幕"})` : ""}
+                  {isEditing ? "剪辑增强方案" : isDigitalHuman ? "数字人表演蓝图" : "分镜脚本"}
+                  {hasStoryboard
+                    ? ` (${activeStoryboard!.scenes.length} ${isNative ? "镜" : isEditing || isDigitalHuman ? "段" : "幕"})`
+                    : ""}
                 </button>
                 <button
                   className={`tab-btn ${inspectorTab === "code" ? "active" : ""}`}
@@ -1840,7 +2218,15 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ) : (
                     <Code2 size={13} style={{ marginRight: 5, verticalAlign: -2 }} />
                   )}
-                  {isNative ? "生成清单" : isOrchestration ? "Blender 脚本" : isEditing ? "剪辑与体检日志" : "生成代码"}
+                  {isNative
+                    ? "生成清单"
+                    : isOrchestration
+                    ? "Blender 脚本"
+                    : isEditing
+                    ? "剪辑与体检日志"
+                    : isDigitalHuman
+                    ? "对齐与 Blender 脚本"
+                    : "生成代码"}
                 </button>
                 <button
                   className={`tab-btn ${inspectorTab === "qc" ? "active" : ""}`}
@@ -1938,10 +2324,47 @@ export const StudioWorkspace: React.FC<Props> = ({
                           ? "审批 3D 蓝图并启动 Blender 制片"
                           : isEditing
                           ? "审批方案并执行视频增强"
+                          : isDigitalHuman
+                          ? "审批蓝图并生成数字人视频"
                           : "审批脚本并生成视频"}
                       </button>
                     </div>
                   </div>
+
+                  {isDigitalHuman && (activeStoryboard?.character || activeStoryboard?.scene) && (
+                    <div className="scene-card" style={{ background: "var(--surface-2)" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+                        <span className="badge badge-accent">GNM 数字人与演播室配置</span>
+                        {activeStoryboard.character?.id && (
+                          <span className="badge">角色 {activeStoryboard.character.id}</span>
+                        )}
+                        {activeStoryboard.character?.gender && (
+                          <span className="badge">{activeStoryboard.character.gender}</span>
+                        )}
+                        {activeStoryboard.character?.outfit && (
+                          <span className="badge">穿搭 {activeStoryboard.character.outfit}</span>
+                        )}
+                        {activeStoryboard.scene?.template && (
+                          <span className="badge">场景 {activeStoryboard.scene.template}</span>
+                        )}
+                      </div>
+                      {activeStoryboard.character?.style_summary && (
+                        <div className="scene-visual-note">
+                          <strong>角色造型：</strong>
+                          {activeStoryboard.character.style_summary}
+                        </div>
+                      )}
+                      {activeStoryboard.scene?.screen_title && (
+                        <div className="scene-visual-note">
+                          <strong>演播大屏：</strong>
+                          {activeStoryboard.scene.screen_title}
+                          {activeStoryboard.scene.screen_bullets && activeStoryboard.scene.screen_bullets.length > 0
+                            ? `（${activeStoryboard.scene.screen_bullets.join(" / ")}）`
+                            : ""}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {isEditing && activeStoryboard?.source_info && (
                     <div className="scene-card" style={{ background: "var(--surface-2)" }}>
@@ -2091,9 +2514,15 @@ export const StudioWorkspace: React.FC<Props> = ({
                         }}
                       >
                         <span className="badge badge-accent">
-                          {isNative ? `镜头 ${idx + 1}` : isEditing ? `片段 ${idx + 1}` : `第 ${idx + 1} 幕`}
+                          {isNative
+                            ? `镜头 ${idx + 1}`
+                            : isEditing
+                            ? `片段 ${idx + 1}`
+                            : isDigitalHuman
+                            ? `台词段 ${idx + 1}`
+                            : `第 ${idx + 1} 幕`}
                         </span>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                           {isNative ? (
                             <>
                               <span className="badge">{sc.duration_sec || 5}s</span>
@@ -2107,6 +2536,11 @@ export const StudioWorkspace: React.FC<Props> = ({
                               {Number(sc.speed || 1) !== 1 && (
                                 <span className="badge">{Number(sc.speed).toFixed(2)}x</span>
                               )}
+                            </>
+                          ) : isDigitalHuman ? (
+                            <>
+                              {sc.camera && <span className="badge">{String(sc.camera)}</span>}
+                              {sc.gaze && <span className="badge">视线 {String(sc.gaze)}</span>}
                             </>
                           ) : (
                             Boolean(sc.voice) && <span className="badge">{String(sc.voice)}</span>
@@ -2305,6 +2739,37 @@ export const StudioWorkspace: React.FC<Props> = ({
                                 </label>
                               </>
                             )}
+                            {isDigitalHuman && (
+                              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                                <label className="form-label">
+                                  机位运镜
+                                  <select
+                                    className="select"
+                                    value={String(sc.camera || "medium_shot")}
+                                    onChange={(e) => updateDraftScene(idx, "camera", e.target.value)}
+                                  >
+                                    <option value="medium_shot">medium_shot (主播中景)</option>
+                                    <option value="close_up">close_up (口型特写)</option>
+                                    <option value="slow_push_in">slow_push_in (缓慢推进)</option>
+                                    <option value="gentle_pan">gentle_pan (平缓横摇)</option>
+                                    <option value="side_angle_cut">side_angle_cut (侧机位切换)</option>
+                                  </select>
+                                </label>
+                                <label className="form-label">
+                                  视线方向
+                                  <select
+                                    className="select"
+                                    value={String(sc.gaze || "camera")}
+                                    onChange={(e) => updateDraftScene(idx, "gaze", e.target.value)}
+                                  >
+                                    <option value="camera">camera (直视镜头)</option>
+                                    <option value="screen">screen (看向大屏)</option>
+                                    <option value="left">left (偏向左侧)</option>
+                                    <option value="right">right (偏向右侧)</option>
+                                  </select>
+                                </label>
+                              </div>
+                            )}
                           </div>
                         )
                       ) : isNative ? (
@@ -2344,6 +2809,25 @@ export const StudioWorkspace: React.FC<Props> = ({
                           <div style={{ fontSize: 13, color: "var(--text)", lineHeight: 1.65 }}>
                             {sc.narration}
                           </div>
+                          {isDigitalHuman && sc.expression && Object.keys(sc.expression).length > 0 && (
+                            <div className="scene-visual-note">
+                              <strong>面部表情：</strong>
+                              {Object.entries(sc.expression)
+                                .map(([k, v]) => `${k} ${Number(v).toFixed(2)}`)
+                                .join(" · ")}
+                            </div>
+                          )}
+                          {isDigitalHuman && Array.isArray(sc.actions) && sc.actions.length > 0 && (
+                            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 6 }}>
+                              {sc.actions.map((act, ai) => (
+                                <span key={`${act.type}-${ai}`} className="badge badge-accent" style={{ fontSize: 11 }}>
+                                  手势 {act.type}
+                                  {act.anchor || act.anchor_text ? ` @「${act.anchor || act.anchor_text}」` : ""}
+                                  {act.target ? ` → ${act.target}` : ""}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           {Boolean(sc.character_action) && (
                             <div className="scene-visual-note">
                               <strong>角色骨骼动作：</strong>

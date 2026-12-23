@@ -9,7 +9,13 @@ def test_six_paradigms_registered_with_programmatic_active():
     assert PARADIGMS[0].code == "programmatic_code"
     assert PARADIGMS[0].status == "active"
     active_codes = {p.code for p in PARADIGMS if p.status == "active"}
-    assert active_codes == {"programmatic_code", "native_multimodal", "agent_orchestration", "video_editing"}
+    assert active_codes == {
+        "programmatic_code",
+        "native_multimodal",
+        "agent_orchestration",
+        "video_editing",
+        "digital_human",
+    }
     assert get_paradigm("programmatic_code") is not None
     assert get_paradigm("world_model") is None
     assert get_paradigm("nonexistent") is None

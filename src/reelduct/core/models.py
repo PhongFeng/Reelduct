@@ -22,6 +22,9 @@ EditGoalPreset = Literal["auto_enhance", "social_reframe", "highlight_cut", "dub
 ColorGradePreset = Literal["none", "natural_clean", "warm_cinema", "cool_tech", "vivid_commercial"]
 EditAudioMode = Literal["enhance_original", "keep_original", "dub_replace", "voiceover_duck"]
 SubtitleStyle = Literal["none", "clean_zh", "viral_bold", "bilingual"]
+DigitalHumanSceneTemplate = Literal["tech_studio", "warm_office", "minimal_stage", "custom"]
+DigitalHumanFraming = Literal["half_body", "close_up", "dynamic_multicam"]
+DigitalHumanGender = Literal["female", "male", "neutral"]
 RunMode = Literal["script", "render"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 RunStage = Literal[
@@ -30,6 +33,9 @@ RunStage = Literal[
     "downloading",
     "analyzing",
     "scripting",
+    "avatar",
+    "aligning",
+    "baking",
     "concept",
     "modeling",
     "rigging",
@@ -188,6 +194,18 @@ class DownloaderPluginInfo(BaseModel):
     hint: str = ""
 
 
+class DigitalHumanAvatarInfo(BaseModel):
+    id: str
+    name: str
+    gender: DigitalHumanGender = "female"
+    style_summary: str = ""
+    default_voice: str = "Vivian"
+    outfit: str = "smart_casual"
+    gnm_backed: bool = True
+    has_preview: bool = False
+    created_at: str = ""
+
+
 class GenerationOptions(BaseModel):
     aspect_ratio: AspectRatio = "16:9"
     fps: int = 30
@@ -224,6 +242,17 @@ class GenerationOptions(BaseModel):
     auto_remove_silence: bool = False
     edit_audio_mode: EditAudioMode = "enhance_original"
     subtitle_style: SubtitleStyle = "clean_zh"
+    # Digital human & avatar driven generation options
+    avatar_id: str = "presenter_001"
+    avatar_create_prompt: str = ""
+    avatar_gender: DigitalHumanGender = "female"
+    avatar_outfit: str = "smart_casual"
+    dh_scene_template: DigitalHumanSceneTemplate = "tech_studio"
+    dh_scene_prompt: str = ""
+    dh_framing: DigitalHumanFraming = "half_body"
+    dh_render_engine: BlenderRenderEngine = "EEVEE"
+    dh_quality: BlenderQuality = "standard"
+    dh_speech_speed: float = 1.0
 
 
 class NodeCapabilities(BaseModel):
@@ -257,6 +286,10 @@ class NodeCapabilities(BaseModel):
     whisper_available: bool = False
     video_edit_mcp_ready: bool = False
     downloader_plugins: list[DownloaderPluginInfo] = Field(default_factory=list)
+    gnm_ready: bool = False
+    gnm_models: list[str] = Field(default_factory=list)
+    digital_human_mcp_ready: bool = False
+    avatars: list[DigitalHumanAvatarInfo] = Field(default_factory=list)
     tts_available: bool = False
     tts_model: str = ""
     remotion_ready: bool = False

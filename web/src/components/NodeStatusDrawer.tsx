@@ -258,6 +258,22 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                             .join(" / ")}
                         </div>
                       )}
+                      <div>
+                        数字人 (Google GNM v4)：
+                        {c.gnm_ready
+                          ? `权重就绪 (${c.gnm_models?.length || 3} 模型)`
+                          : "GNM 权重未缓存"}
+                        {" · "}
+                        {c.digital_human_mcp_ready ? "Digital Human MCP 就绪" : "数字人 MCP 未就绪"}
+                        {" · "}
+                        已沉淀 {(c.avatars || []).length} 个可复用角色
+                      </div>
+                      {c.avatars && c.avatars.length > 0 && (
+                        <div>
+                          数字人资产库：
+                          {c.avatars.map((av) => `${av.id}(${av.name})`).join(" / ")}
+                        </div>
+                      )}
                       <div>本地 Qwen3-TTS：{c.tts_available ? `就绪 (${c.tts_model || "MLX"})` : "未就绪"}</div>
                       <div>Remotion / FFmpeg：{c.remotion_ready ? "模板预热完成" : "未预热"} / {c.ffmpeg_available ? "FFmpeg 就绪" : "缺失"}</div>
                     </div>

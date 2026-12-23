@@ -122,6 +122,16 @@ def _discover_video_editing_skills_dir(agent_home: Path) -> Path:
     return Path(__file__).resolve().parents[3] / "templates" / "video-editing" / "skills"
 
 
+def _discover_digital_human_skills_dir(agent_home: Path) -> Path:
+    env_dir = os.environ.get("REELDUCT_DIGITAL_HUMAN_SKILLS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    home_skills = agent_home / "app" / "templates" / "digital-human" / "skills"
+    if home_skills.is_dir():
+        return home_skills
+    return Path(__file__).resolve().parents[3] / "templates" / "digital-human" / "skills"
+
+
 def _load_local_env_kv(path: Path) -> dict[str, str]:
     out: dict[str, str] = {}
     if not path.is_file():
@@ -154,6 +164,7 @@ class AgentConfig:
     blender_skills_dir: Path = Path("templates/blender-orchestration/skills")
     ghd_bin: str = ""
     video_editing_skills_dir: Path = Path("templates/video-editing/skills")
+    digital_human_skills_dir: Path = Path("templates/digital-human/skills")
     video_api_key: str = ""
     video_api_base_url: str = ""
     asset3d_provider: str = ""
@@ -177,6 +188,27 @@ class AgentConfig:
     @property
     def memory_file(self) -> Path:
         return self.agent_home / "memory" / "evolution.json"
+
+    @property
+    def gnm_cache_dir(self) -> Path:
+        env_dir = os.environ.get("REELDUCT_GNM_CACHE_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser().resolve()
+        return self.agent_home / "cache" / "gnm"
+
+    @property
+    def avatars_dir(self) -> Path:
+        env_dir = os.environ.get("REELDUCT_AVATARS_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser().resolve()
+        return self.agent_home / "avatars"
+
+    @property
+    def scenes_dir(self) -> Path:
+        env_dir = os.environ.get("REELDUCT_SCENES_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser().resolve()
+        return self.agent_home / "scenes"
 
     @property
     def extra_bin_dirs(self) -> list[str]:
@@ -252,6 +284,7 @@ class AgentConfig:
             blender_skills_dir=_discover_blender_skills_dir(agent_home),
             ghd_bin=str(ov.get("ghd_bin") or _discover_ghd_bin(agent_home)),
             video_editing_skills_dir=_discover_video_editing_skills_dir(agent_home),
+            digital_human_skills_dir=_discover_digital_human_skills_dir(agent_home),
             tts_url=str(ov.get("tts_url") or os.environ.get("REELDUCT_TTS_URL") or "http://127.0.0.1:8791").rstrip("/"),
             run_timeout_sec=int(ov.get("run_timeout_sec") or os.environ.get("REELDUCT_RUN_TIMEOUT_SEC") or 900),
             video_api_key=video_api_key,

@@ -22,6 +22,9 @@ from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.base import VideoEngine
 from reelduct.agent.engines.blender_orchestration.cli_adapters import load_custom_orchestrator_clis
 from reelduct.agent.engines.blender_orchestration.engine import BlenderOrchestrationEngine
+from reelduct.agent.engines.digital_human.avatar_store import AvatarStore
+from reelduct.agent.engines.digital_human.engine import DigitalHumanEngine
+from reelduct.agent.engines.digital_human.gnm_loader import gnm_weights_status
 from reelduct.agent.engines.native_multimodal.engine import NativeMultimodalEngine
 from reelduct.agent.engines.programmatic.engine import ProgrammaticVideoEngine
 from reelduct.agent.engines.video_editing.downloaders import DownloaderRegistry
@@ -125,6 +128,7 @@ class ReelductAgentDaemon:
             ),
             "agent_orchestration": BlenderOrchestrationEngine(config, self.memory),
             "video_editing": VideoEditingEngine(config, self.memory),
+            "digital_human": DigitalHumanEngine(config, self.memory),
         }
         self._busy_run_id: str | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
@@ -422,6 +426,8 @@ class ReelductAgentDaemon:
         import importlib.util
 
         whisper_ok = importlib.util.find_spec("mlx_whisper") is not None
+        gnm_stat = gnm_weights_status(self.config.gnm_cache_dir)
+        avatars_list = AvatarStore(self.config.avatars_dir, self.config.scenes_dir).list_avatars()
 
         return NodeCapabilities(
             hostname=socket.gethostname(),
@@ -454,6 +460,10 @@ class ReelductAgentDaemon:
             whisper_available=whisper_ok,
             video_edit_mcp_ready=bool(mcp_ready and ffmpeg_ok),
             downloader_plugins=downloader_plugins,
+            gnm_ready=bool(gnm_stat.get("ready")),
+            gnm_models=list(gnm_stat.get("models") or []),
+            digital_human_mcp_ready=bool(mcp_ready and blender_ok and gnm_stat.get("ready")),
+            avatars=avatars_list,
             tts_available=tts_ok,
             tts_model=tts_model,
             remotion_ready=remotion_ready,

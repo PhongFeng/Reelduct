@@ -216,13 +216,17 @@ def _summarize_codex_orchestration_event(ev: dict[str, Any]) -> tuple[str | None
             tool = str(item.get("tool") or item.get("name") or "mcp_tool")
             server = str(item.get("server") or "reelduct_mcp")
             status = str(item.get("status") or "")
-            stage = "editing" if "video_edit" in server else "modeling"
-            if "narration" in tool or "dub" in tool:
+            stage = "editing" if "video_edit" in server else ("avatar" if "digital_human" in server else "modeling")
+            if "narration" in tool or "dub" in tool or "synthesize_and_align" in tool:
                 stage = "tts"
             elif "download" in tool:
                 stage = "downloading"
             elif "transcribe" in tool or "storyboard_sheet" in tool or "workspace_state" in tool:
                 stage = "analyzing"
+            elif "bake_performance" in tool or "lipsync_contact_sheet" in tool:
+                stage = "baking"
+            elif "avatar" in tool:
+                stage = "avatar"
             elif "compare_before_after" in tool or "finalize" in tool:
                 stage = "qc"
             elif "concept" in tool:

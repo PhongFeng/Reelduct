@@ -110,6 +110,17 @@ def _cmd_video_edit_mcp(args: argparse.Namespace) -> int:
     return run_video_edit_mcp_stdio(workspace=Path(args.workspace))
 
 
+def _cmd_digital_human_mcp(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from reelduct.agent.engines.digital_human.mcp_server import run_digital_human_mcp_stdio
+
+    return run_digital_human_mcp_stdio(
+        workspace=Path(args.workspace),
+        socket_path=Path(args.socket) if args.socket else None,
+    )
+
+
 def _cmd_auth_hash(args: argparse.Namespace) -> int:
     password = args.password or getpass.getpass(f"Password for {args.user}: ")
     if not password:
@@ -169,6 +180,11 @@ def main(argv: list[str] | None = None) -> int:
     p_vmcp = sub.add_parser("video-edit-mcp", help="Run Reelduct Video Editing & Enhancement stdio MCP server")
     p_vmcp.add_argument("--workspace", required=True, help="Project workspace directory")
     p_vmcp.set_defaults(func=_cmd_video_edit_mcp)
+
+    p_dhmcp = sub.add_parser("digital-human-mcp", help="Run Reelduct GNM + Blender 5.3 Digital Human stdio MCP server")
+    p_dhmcp.add_argument("--workspace", required=True, help="Project workspace directory")
+    p_dhmcp.add_argument("--socket", default=None, help="Path to Blender headless worker Unix domain socket")
+    p_dhmcp.set_defaults(func=_cmd_digital_human_mcp)
 
     p_auth = sub.add_parser("auth-hash", help="Generate scrypt password hash, session secret, and node token")
     p_auth.add_argument("--user", default="admin")

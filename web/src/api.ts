@@ -92,6 +92,18 @@ export interface CliBackendInfo {
   hint: string;
 }
 
+export interface DigitalHumanAvatarInfo {
+  id: string;
+  name: string;
+  gender: "female" | "male" | "neutral";
+  style_summary: string;
+  default_voice: string;
+  outfit: string;
+  gnm_backed: boolean;
+  has_preview: boolean;
+  created_at: string;
+}
+
 export interface NodeCapabilities {
   hostname: string;
   platform: string;
@@ -123,6 +135,10 @@ export interface NodeCapabilities {
   whisper_available?: boolean;
   video_edit_mcp_ready?: boolean;
   downloader_plugins?: DownloaderPluginInfo[];
+  gnm_ready?: boolean;
+  gnm_models?: string[];
+  digital_human_mcp_ready?: boolean;
+  avatars?: DigitalHumanAvatarInfo[];
   tts_available: boolean;
   tts_model: string;
   remotion_ready: boolean;
@@ -156,10 +172,41 @@ export interface Artifact {
   source_url: string | null;
 }
 
+export interface StoryboardPerformanceAction {
+  type: string;
+  anchor?: string;
+  anchor_text?: string;
+  target?: string;
+  time_offset?: number;
+  hand?: string;
+  intensity?: number;
+  duration?: number;
+}
+
+export interface StoryboardDHCharacter {
+  id?: string;
+  name?: string;
+  gender?: "female" | "male" | "neutral";
+  outfit?: string;
+  hair?: string;
+  style_summary?: string;
+}
+
+export interface StoryboardDHScene {
+  template?: string;
+  custom_prompt?: string;
+  lighting?: string;
+  screen_title?: string;
+  screen_subtitle?: string;
+  screen_bullets?: string[];
+  screen_accent?: string;
+}
+
 export interface StoryboardScene {
   id: string;
   title: string;
   narration: string;
+  text?: string;
   visual_plan?: string;
   video_prompt?: string;
   camera_motion?: string;
@@ -175,6 +222,10 @@ export interface StoryboardScene {
   language?: string;
   instruct?: string;
   pauseAfterSec?: number;
+  expression?: Record<string, number>;
+  gaze?: string;
+  actions?: StoryboardPerformanceAction[];
+  camera?: string;
   [key: string]: unknown;
 }
 
@@ -242,6 +293,9 @@ export interface StoryboardDoc {
   characters?: StoryboardCharacterSpec[];
   source_info?: StoryboardSourceInfo;
   enhancement_plan?: StoryboardEnhancementPlan;
+  character?: StoryboardDHCharacter;
+  scene?: StoryboardDHScene;
+  performance?: StoryboardScene[];
   theme?: Record<string, string>;
   scenes: StoryboardScene[];
   [key: string]: unknown;
@@ -280,6 +334,16 @@ export interface ProjectSummary {
   auto_remove_silence?: boolean;
   edit_audio_mode?: "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck";
   subtitle_style?: "clean_zh" | "viral_bold" | "bilingual" | "none";
+  avatar_id?: string;
+  avatar_create_prompt?: string;
+  avatar_gender?: "female" | "male" | "neutral";
+  avatar_outfit?: string;
+  dh_scene_template?: "tech_studio" | "warm_office" | "minimal_stage" | "custom";
+  dh_scene_prompt?: string;
+  dh_framing?: "half_body" | "close_up" | "dynamic_multicam";
+  dh_render_engine?: "CYCLES" | "EEVEE";
+  dh_quality?: "preview" | "standard" | "cinema";
+  dh_speech_speed?: number;
   codex_thread_id: string | null;
   agy_conversation_id?: string | null;
   qoder_session_id?: string | null;
@@ -434,6 +498,16 @@ export interface RunOptionsPayload {
   auto_remove_silence?: boolean;
   edit_audio_mode?: "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck";
   subtitle_style?: "clean_zh" | "viral_bold" | "bilingual" | "none";
+  avatar_id?: string;
+  avatar_create_prompt?: string;
+  avatar_gender?: "female" | "male" | "neutral";
+  avatar_outfit?: string;
+  dh_scene_template?: "tech_studio" | "warm_office" | "minimal_stage" | "custom";
+  dh_scene_prompt?: string;
+  dh_framing?: "half_body" | "close_up" | "dynamic_multicam";
+  dh_render_engine?: "CYCLES" | "EEVEE";
+  dh_quality?: "preview" | "standard" | "cinema";
+  dh_speech_speed?: number;
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {

@@ -45,6 +45,8 @@ class RunEventMessage(BaseModel):
         "blender",
         "download",
         "edit",
+        "avatar",
+        "align",
         "render",
         "qc",
         "upload",

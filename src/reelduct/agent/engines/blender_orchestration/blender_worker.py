@@ -24,12 +24,18 @@ from typing import Any
 
 import bpy
 
-# Ensure `reelduct_bpy_kit` in this same directory is importable inside Blender Python
+# Ensure `reelduct_bpy_kit` and `gnm_blender_kit` are importable inside Blender Python
 _THIS_DIR = str(Path(__file__).resolve().parent)
-if _THIS_DIR not in sys.path:
-    sys.path.insert(0, _THIS_DIR)
+_DH_DIR = str(Path(__file__).resolve().parent.parent / "digital_human")
+for _d in (_THIS_DIR, _DH_DIR):
+    if _d not in sys.path:
+        sys.path.insert(0, _d)
 
 import reelduct_bpy_kit as rk  # noqa: E402
+try:
+    import gnm_blender_kit as dhk  # noqa: E402
+except Exception:
+    dhk = None  # type: ignore[assignment]
 
 
 def _parse_args() -> argparse.Namespace:
@@ -58,6 +64,7 @@ class BlenderWorkerServer:
         self._namespace: dict[str, Any] = {
             "bpy": bpy,
             "rk": rk,
+            "dhk": dhk,
             "WORKSPACE": self.workspace,
         }
 
@@ -83,6 +90,30 @@ class BlenderWorkerServer:
                 return {"ok": True, "result": self._render_contact_sheet(params)}
             if method == "render_animation":
                 return {"ok": True, "result": self._render_animation(params)}
+            if method == "dh_build_gnm_avatar":
+                if dhk is None:
+                    raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
+                return {"ok": True, "result": dhk.build_gnm_avatar_in_blender(**params)}
+            if method == "dh_save_avatar":
+                if dhk is None:
+                    raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
+                return {"ok": True, "result": dhk.save_avatar_blend(**params)}
+            if method == "dh_load_avatar":
+                if dhk is None:
+                    raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
+                return {"ok": True, "result": dhk.load_avatar_blend(**params)}
+            if method == "dh_update_screen":
+                if dhk is None:
+                    raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
+                return {"ok": True, "result": dhk.create_studio_led_screen(**params)}
+            if method == "dh_bake_timeline":
+                if dhk is None:
+                    raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
+                return {"ok": True, "result": dhk.bake_digital_human_timeline(**params)}
+            if method == "dh_check_framing":
+                if dhk is None:
+                    raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
+                return {"ok": True, "result": dhk.check_framing_and_occlusion(**params)}
             if method == "shutdown":
                 return {"ok": True, "result": {"shutting_down": True}}
             return {"ok": False, "error": f"Unknown method: {method}"}
@@ -111,6 +142,7 @@ class BlenderWorkerServer:
             "__name__": "__main__",
             "bpy": bpy,
             "rk": rk,
+            "dhk": dhk,
             "WORKSPACE": self.workspace,
         }
         with redirect_stdout(buf_out), redirect_stderr(buf_err):

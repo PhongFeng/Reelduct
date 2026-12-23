@@ -1,0 +1,676 @@
+"""Standard `stdio` MCP Server (`reelduct digital-human-mcp`) exposing Reelduct's GNM Body + Blender 5.3
+Digital Human creation, avatar reuse, studio LED screen rendering, Qwen3-TTS + Mandarin alignment,
+timeline baking, 6-frame lip-sync/gesture visual QA, and Metal GPU rendering tools.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import json
+import math
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+try:
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # pragma: no cover - compatibility with mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[assignment]
+from mcp.types import ImageContent, TextContent
+
+from reelduct.agent.engines.blender_orchestration.mcp_server import BlenderRpcClient
+from reelduct.agent.engines.blender_orchestration.video_composer import compose_blender_video
+from reelduct.agent.engines.digital_human.avatar_store import AvatarStore, sanitize_asset_id
+from reelduct.agent.engines.digital_human.mandarin_aligner import (
+    align_mandarin_speech,
+    compile_unified_timeline,
+)
+
+
+def _image_to_mcp_content(image_path: Path, max_dim: int = 960) -> ImageContent:
+    from PIL import Image
+
+    with Image.open(image_path) as im:
+        rgb = im.convert("RGB")
+        if max(rgb.size) > max_dim:
+            rgb.thumbnail((max_dim, max_dim))
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=86, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return ImageContent(type="image", data=b64, mimeType="image/jpeg")
+
+
+def _stitch_labeled_contact_sheet(
+    tiles: list[dict[str, Any]],
+    labels: list[str],
+    out_path: Path,
+    tile_w: int,
+    tile_h: int,
+) -> Path:
+    from PIL import Image, ImageDraw
+
+    cols = min(3, max(1, len(tiles)))
+    rows = (len(tiles) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * tile_w, rows * tile_h), (16, 19, 26))
+    draw = ImageDraw.Draw(sheet)
+    for idx, t in enumerate(tiles):
+        r, c = divmod(idx, cols)
+        p = Path(str(t["path"]))
+        if p.is_file():
+            with Image.open(p) as im:
+                sheet.paste(im.convert("RGB").resize((tile_w, tile_h)), (c * tile_w, r * tile_h))
+        lbl = labels[idx] if idx < len(labels) else f"Frame {t['frame']}"
+        tag_txt = f"F{t['frame']} · {lbl}"
+        x0, y0 = c * tile_w + 8, r * tile_h + 8
+        draw.rectangle([x0 - 4, y0 - 2, x0 + len(tag_txt) * 7 + 14, y0 + 22], fill=(10, 14, 24))
+        draw.text((x0 + 2, y0 + 2), tag_txt, fill=(248, 250, 252))
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path, format="JPEG", quality=86, optimize=True)
+    return out_path
+
+
+def _render_led_screen_png(
+    out_path: Path,
+    *,
+    title: str,
+    bullets: list[str],
+    theme: str = "dark_tech",
+) -> Path:
+    """Render a crisp 1280x720 Chinese LED studio slide graphic via Pillow + macOS CJK fonts."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    w, h = 1280, 720
+    if theme == "light_studio":
+        bg_top, bg_bot = (242, 246, 252), (226, 234, 248)
+        accent, title_col, body_col, card_col = (79, 70, 229), (15, 23, 42), (51, 65, 85), (255, 255, 255)
+    elif theme == "warm_office":
+        bg_top, bg_bot = (34, 28, 26), (52, 40, 34)
+        accent, title_col, body_col, card_col = (245, 158, 11), (255, 251, 235), (226, 214, 200), (62, 49, 43)
+    else:
+        bg_top, bg_bot = (13, 19, 36), (22, 34, 62)
+        accent, title_col, body_col, card_col = (56, 189, 248), (248, 250, 252), (203, 213, 225), (30, 44, 76)
+
+    im = Image.new("RGB", (w, h), bg_top)
+    draw = ImageDraw.Draw(im)
+    for y in range(h):
+        t = y / float(h)
+        col = tuple(int(bg_top[c] * (1 - t) + bg_bot[c] * t) for c in range(3))
+        draw.line([(0, y), (w, y)], fill=col)
+
+    # Subtle tech grid accent lines
+    for gx in range(80, w, 120):
+        draw.line([(gx, 0), (gx, h)], fill=(*accent[:3],), width=1) if False else None
+    draw.rectangle([56, 54, 72, 140], fill=accent)
+
+    font_candidates = [
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/Library/Fonts/Arial Unicode.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
+    ]
+    font_path = next((fp for fp in font_candidates if Path(fp).is_file()), None)
+
+    def _load_font(size: int) -> Any:
+        if font_path:
+            try:
+                return ImageFont.truetype(font_path, size=size)
+            except Exception:
+                pass
+        return ImageFont.load_default()
+
+    f_eyebrow = _load_font(24)
+    f_title = _load_font(54)
+    f_bullet = _load_font(34)
+
+    draw.text((92, 56), "REELDUCT DIGITAL HUMAN STUDIO", fill=accent, font=f_eyebrow)
+    draw.text((92, 92), (title or "AI 数字人演播室")[:26], fill=title_col, font=f_title)
+
+    y_cursor = 210
+    for idx, b in enumerate((bullets or ["实时中文口型同步 · 15 种标准音素口型", "关键词驱动手势锚点 · 跨场景人物复用"])[:4]):
+        draw.rounded_rectangle([72, y_cursor, w - 72, y_cursor + 96], radius=16, fill=card_col, outline=accent, width=2)
+        draw.ellipse([100, y_cursor + 30, 136, y_cursor + 66], fill=accent)
+        draw.text((111, y_cursor + 33), str(idx + 1), fill=(255, 255, 255), font=f_eyebrow)
+        draw.text((160, y_cursor + 28), str(b)[:36], fill=body_col, font=f_bullet)
+        y_cursor += 118
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    im.save(out_path, format="PNG")
+    return out_path
+
+
+def create_digital_human_mcp_server(
+    *,
+    workspace: Path,
+    socket_path: Path | None = None,
+    tts_url: str = "",
+    gnm_cache_dir: Path | None = None,
+    avatars_dir: Path | None = None,
+    scenes_dir: Path | None = None,
+) -> MCPServer:
+    """Build and return the configured MCPServer instance for a Digital Human project workspace."""
+    ws = workspace.resolve()
+    ws.mkdir(parents=True, exist_ok=True)
+    sock = (socket_path or (ws / "blender_worker.sock")).resolve()
+    events_file = ws / "mcp_events.jsonl"
+    cfg_file = ws / "project.config.json"
+    manifest_file = ws / "audio_manifest.json"
+    timeline_file = ws / "timeline.json"
+    alignment_file = ws / "alignment.json"
+
+    agent_home = Path(os.environ.get("REELDUCT_AGENT_HOME") or (Path.home() / "Reelduct")).expanduser()
+    resolved_tts = (tts_url or os.environ.get("REELDUCT_TTS_URL") or "http://127.0.0.1:8791").rstrip("/")
+    resolved_gnm = gnm_cache_dir or Path(os.environ.get("REELDUCT_GNM_CACHE_DIR") or (agent_home / "cache" / "gnm"))
+    resolved_avatars = avatars_dir or Path(os.environ.get("REELDUCT_AVATARS_DIR") or (agent_home / "avatars"))
+    resolved_scenes = scenes_dir or Path(os.environ.get("REELDUCT_SCENES_DIR") or (agent_home / "scenes"))
+
+    rpc = BlenderRpcClient(sock)
+    store = AvatarStore(resolved_avatars, resolved_scenes)
+
+    def _emit_event(stage: str, kind: str, title: str, detail: str, progress: float | None = None) -> None:
+        rec = {
+            "ts": time.time(),
+            "stage": stage,
+            "kind": kind,
+            "title": title,
+            "detail": detail[:600],
+            "progress": progress,
+        }
+        try:
+            with events_file.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    def _load_cfg() -> dict[str, Any]:
+        if cfg_file.is_file():
+            try:
+                return json.loads(cfg_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        return {
+            "width": 1280,
+            "height": 720,
+            "fps": 24,
+            "aspect_ratio": "16:9",
+            "voice": "Vivian",
+            "language": "Chinese",
+            "avatar_id": "presenter_001",
+            "dh_framing": "half_body",
+            "dh_render_engine": "EEVEE",
+            "render_samples": 24,
+            "enable_subtitles": True,
+        }
+
+    mcp = MCPServer("reelduct-digital-human")
+
+    @mcp.tool()
+    async def dh_get_workspace_state() -> str:
+        """Read project config, approved performance blueprint, audio manifest, timeline, and reusable avatar inventory."""
+        _emit_event("preparing", "mcp", "读取数字人工作区状态", "加载表演蓝图、语音对齐进度与可用角色资产库", 0.12)
+        sb = json.loads((ws / "storyboard.json").read_text(encoding="utf-8")) if (ws / "storyboard.json").is_file() else {}
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else {}
+        timeline = json.loads(timeline_file.read_text(encoding="utf-8")) if timeline_file.is_file() else {}
+        return json.dumps(
+            {
+                "workspace": str(ws),
+                "config": _load_cfg(),
+                "storyboard": sb,
+                "audio_manifest": manifest,
+                "timeline_ready": bool(timeline.get("total_frames")),
+                "audit_frames": timeline.get("audit_frames") or [],
+                "avatars": [a.model_dump() for a in store.list_avatars()],
+                "gnm_cache_dir": str(resolved_gnm),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    @mcp.tool()
+    async def dh_list_avatars() -> str:
+        """List all reusable GNM + Blender digital human avatar assets stored in `~/Reelduct/avatars/`."""
+        return json.dumps([a.model_dump() for a in store.list_avatars()], ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_gnm_create_base_avatar(
+        avatar_id: str = "presenter_001",
+        gender: str = "female",
+        height_bias: float = 0.0,
+        build_bias: float = 0.0,
+        seed: int = 42,
+    ) -> str:
+        """Build an anatomically rigged Google GNM Body v4 human base mesh (37,105 verts, 64-joint LBS rig, 24 Mandarin viseme/expression Shape Keys) in Blender 5.3."""
+        aid = sanitize_asset_id(avatar_id)
+        av_dir = store.avatar_dir(aid)
+        av_dir.mkdir(parents=True, exist_ok=True)
+        id_npz = av_dir / "identity.npz"
+        _emit_event("avatar", "avatar", f"从 Google GNM Body 构建数字人基底 · {aid}", f"gender={gender} · 37k 顶点 + 64 关节 + 15 口型/8 表情形态键", 0.24)
+        res = await rpc.call(
+            "dh_build_gnm_avatar",
+            {
+                "gnm_cache_dir": str(resolved_gnm),
+                "avatar_id": aid,
+                "identity_npz_path": str(id_npz),
+                "gender": gender,
+                "height_bias": float(height_bias),
+                "build_bias": float(build_bias),
+                "seed": int(seed),
+            },
+            timeout=120.0,
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_save_reusable_avatar(
+        avatar_id: str,
+        name: str,
+        style_summary: str = "",
+        outfit: str = "smart_casual",
+        default_voice: str = "Vivian",
+        gender: str = "female",
+        collection_name: str = "",
+    ) -> str:
+        """Persist the styled GNM avatar collection (body + rig + hair + clothing) into reusable `character.blend`, `character.json`, and `preview.jpg`."""
+        aid = sanitize_asset_id(avatar_id)
+        av_dir = store.avatar_dir(aid)
+        av_dir.mkdir(parents=True, exist_ok=True)
+        col = collection_name.strip() or f"Avatar_{aid}"
+        blend_dest = av_dir / "character.blend"
+        _emit_event("avatar", "avatar", f"保存可复用数字人资产 · {aid}", f"{name} ({outfit}) -> character.blend", 0.36)
+
+        save_res = await rpc.call("dh_save_avatar", {"avatar_collection_name": col, "dest_blend_path": str(blend_dest)})
+        scene_info = await rpc.call("inspect_scene")
+        arm_name = next((a for a in (scene_info.get("armatures") or []) if aid in a), (scene_info.get("armatures") or ["GNM_Armature"])[0])
+        body_name = f"GNM_Body_{aid}"
+
+        # Render portrait preview thumbnail if a camera exists
+        preview_saved = False
+        if scene_info.get("cameras"):
+            try:
+                prev_res = await rpc.call("render_preview", {"frame": 1, "width": 512, "height": 512, "samples": 12, "tag": f"avatar_{aid}"})
+                p_src = Path(str(prev_res.get("path") or ""))
+                if p_src.is_file():
+                    from PIL import Image
+
+                    with Image.open(p_src) as im:
+                        im.convert("RGB").save(av_dir / "preview.jpg", format="JPEG", quality=88)
+                    preview_saved = True
+            except Exception:
+                pass
+
+        meta = store.save_avatar_metadata(
+            aid,
+            name=name,
+            gender=gender,
+            style_summary=style_summary,
+            default_voice=default_voice,
+            outfit=outfit,
+            armature_name=arm_name,
+            body_mesh_name=body_name,
+            gnm_backed=True,
+        )
+        return json.dumps({**save_res, "metadata": meta, "preview_saved": preview_saved}, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_load_avatar(
+        avatar_id: str,
+        location_json: str = "[0, 0, 0]",
+        rotation_z_deg: float = 0.0,
+    ) -> str:
+        """Load an existing reusable digital human (`character.blend`) from `~/Reelduct/avatars/<avatar_id>/` into the active Blender scene."""
+        aid = sanitize_asset_id(avatar_id)
+        av = store.get_avatar(aid)
+        if not av:
+            raise FileNotFoundError(f"数字人资产 '{aid}' 不存在，请先调用 dh_gnm_create_base_avatar 制作并保存。")
+        try:
+            loc = json.loads(location_json)
+        except Exception:
+            loc = [0.0, 0.0, 0.0]
+        _emit_event("avatar", "avatar", f"加载可复用数字人资产 · {av['name']}", f"id={aid} · 跳过重建直接复用", 0.28)
+        res = await rpc.call(
+            "dh_load_avatar",
+            {
+                "blend_path": av["blend_path"],
+                "location": [float(loc[0]), float(loc[1]), float(loc[2])],
+                "rotation_z_deg": float(rotation_z_deg),
+            },
+        )
+        return json.dumps({**res, "avatar_metadata": av}, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_exec_python(
+        code: str,
+        label: str = "step",
+        snapshot_name: str = "",
+        stage_hint: str = "avatar",
+    ) -> str:
+        """Execute modular Blender 5.3 Python (`bpy`, `rk`, `dhk` pre-imported) to groom hair, tailor bone-bound clothing, build 3D studios/custom scenes, and light the shot."""
+        st = stage_hint if stage_hint in ("avatar", "modeling", "rigging", "animation", "baking", "rendering") else "modeling"
+        _emit_event(st, "blender", f"Blender 执行脚本 · {label}", f"{len(code.splitlines())} 行 bpy 代码" + (f" · 快照 {snapshot_name}" if snapshot_name else ""), None)
+        res = await rpc.call("exec_python", {"code": code, "label": label, "snapshot_name": snapshot_name})
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_update_studio_screen(
+        title: str,
+        bullets_json: str = "[]",
+        screen_obj_name: str = "display_01",
+        theme: str = "dark_tech",
+        location_json: str = "[1.15, 0.85, 1.48]",
+        rotation_z_deg: float = -18.0,
+    ) -> str:
+        """Render a crisp 16:9 Chinese slide graphic and mount/update it on the 3D studio LED screen (`display_01`)."""
+        try:
+            bullets = json.loads(bullets_json) if bullets_json.strip() else []
+            if not isinstance(bullets, list):
+                bullets = [str(bullets)]
+        except Exception:
+            bullets = [bullets_json]
+        try:
+            loc = json.loads(location_json)
+        except Exception:
+            loc = [1.15, 0.85, 1.48]
+        img_p = ws / "previews" / f"{re.sub(r'[^a-zA-Z0-9_-]', '_', screen_obj_name)}_slide.png"
+        await asyncio.to_thread(_render_led_screen_png, img_p, title=title, bullets=[str(x) for x in bullets], theme=theme)
+        _emit_event("modeling", "blender", f"更新演播室大屏 · {screen_obj_name}", title[:60], 0.45)
+        res = await rpc.call(
+            "dh_update_screen",
+            {
+                "name": screen_obj_name,
+                "image_path": str(img_p),
+                "location": [float(loc[0]), float(loc[1]), float(loc[2])],
+                "rotation_z_deg": float(rotation_z_deg),
+            },
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_synthesize_and_align_performance(
+        voice: str = "",
+        language: str = "",
+    ) -> str:
+        """Synthesize all performance speech lines via local Qwen3-TTS Base-bf16, run mlx-whisper + pypinyin Mandarin forced alignment, and compile unified `timeline.json`."""
+        cfg = _load_cfg()
+        fps = int(cfg.get("fps") or 24)
+        spk = voice.strip() or str(cfg.get("voice") or "Vivian")
+        lang = language.strip() or str(cfg.get("language") or "Chinese")
+        framing = str(cfg.get("dh_framing") or "half_body")
+        sb = json.loads((ws / "storyboard.json").read_text(encoding="utf-8")) if (ws / "storyboard.json").is_file() else {}
+        perf_list = sb.get("performance") if isinstance(sb.get("performance"), list) and sb["performance"] else (sb.get("scenes") or [])
+        if not perf_list:
+            raise RuntimeError("storyboard.json 中缺少 performance/scenes 台词条目")
+
+        audio_dir = ws / "audio"
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        proj_seed = abs(hash(ws.name)) % 100000 + 200
+        tracks: list[dict[str, Any]] = []
+        alignments: list[dict[str, Any]] = []
+        cursor_sec = 0.0
+
+        _emit_event("tts", "tts", f"批量合成数字人口播语音 ({len(perf_list)} 段)", f"音色={spk} ({lang}) · Qwen3-TTS Base-bf16", 0.48)
+
+        async with httpx.AsyncClient(timeout=180.0, trust_env=False) as client:
+            for idx, item in enumerate(perf_list, start=1):
+                if not isinstance(item, dict):
+                    continue
+                seg_id = re.sub(r"[^a-zA-Z0-9_-]", "_", str(item.get("id") or f"perf_{idx:02d}"))
+                text = str(item.get("text") or item.get("narration") or "").strip()
+                if not text:
+                    continue
+                wav_path = audio_dir / f"{seg_id}.wav"
+                resp = await client.post(
+                    f"{resolved_tts}/v1/synthesize",
+                    json={
+                        "text": text,
+                        "speaker": spk,
+                        "language": lang,
+                        "instruct": str(cfg.get("voice_instruct") or ""),
+                        "seed": proj_seed,
+                        "output_path": str(wav_path),
+                    },
+                )
+                resp.raise_for_status()
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if "json" in ctype or resp.content[:1] == b"{":
+                    data = resp.json()
+                    src_w = Path(str(data.get("wav_path") or "")).expanduser()
+                    if src_w.is_file() and src_w.resolve() != wav_path.resolve():
+                        shutil.copy2(src_w, wav_path)
+                    elif data.get("wav_base64"):
+                        wav_path.write_bytes(base64.b64decode(str(data["wav_base64"])))
+                else:
+                    wav_path.write_bytes(resp.content)
+                if not wav_path.is_file() or wav_path.read_bytes()[:4] != b"RIFF":
+                    raise RuntimeError(f"Qwen3-TTS 未返回有效 RIFF WAV: {wav_path}")
+
+                _emit_event("aligning", "align", f"中文音素与关键词强对齐 · {seg_id}", f"{text[:48]}", 0.52 + 0.06 * (idx / max(1, len(perf_list))))
+                aln = await asyncio.to_thread(
+                    align_mandarin_speech,
+                    wav_path,
+                    text,
+                    fps=fps,
+                    start_offset_sec=cursor_sec,
+                )
+                dur = float(aln.get("duration_sec") or 1.0)
+                pause_after = float(item.get("pauseAfterSec") or 0.35)
+                tracks.append(
+                    {
+                        "scene_id": seg_id,
+                        "text": text,
+                        "speaker": spk,
+                        "wav_path": str(wav_path),
+                        "start_sec": round(cursor_sec, 3),
+                        "duration_sec": round(dur, 3),
+                        "pause_after_sec": round(pause_after, 3),
+                    }
+                )
+                alignments.append(aln)
+                cursor_sec += dur + pause_after
+
+        timeline = compile_unified_timeline(perf_list[: len(tracks)], tracks, alignments, fps=fps, framing=framing)
+        manifest = {"fps": fps, "tracks": tracks, "total_frames": timeline["total_frames"]}
+        manifest_file.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        alignment_file.write_text(json.dumps(alignments, ensure_ascii=False, indent=2), encoding="utf-8")
+        timeline_file.write_text(json.dumps(timeline, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        return json.dumps(
+            {
+                "segments_synthesized": len(tracks),
+                "total_duration_sec": timeline["total_duration_sec"],
+                "total_frames": timeline["total_frames"],
+                "gestures_anchored": [
+                    {"type": g["type"], "anchor": g["anchor"], "anchor_sec": g["anchor_sec"], "peak_frame": g["peak_frame"]}
+                    for g in timeline["gestures"]
+                ],
+                "audit_frames": timeline["audit_frames"],
+                "aligned_by": [a.get("aligned_by") for a in alignments],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    @mcp.tool()
+    async def dh_bake_performance_timeline(
+        armature_name: str = "",
+        body_mesh_name: str = "",
+    ) -> str:
+        """Bake `timeline.json` (15 Mandarin visemes, mouth-safe expressions, blinks, gaze, breathing, 20+ anchored gestures, and 5 camera moves) onto the GNM avatar in Blender 5.3."""
+        if not timeline_file.is_file():
+            raise FileNotFoundError("请先调用 dh_synthesize_and_align_performance 生成统一时间轴 timeline.json")
+        _emit_event("baking", "blender", "烘焙四层数字人表演时间轴", "口型形态键 + 表情眨眼视线 + 呼吸/关键词手势 + 运镜", 0.64)
+        res = await rpc.call(
+            "dh_bake_timeline",
+            {
+                "armature_name": armature_name,
+                "body_mesh_name": body_mesh_name,
+                "timeline_json_path": str(timeline_file),
+            },
+            timeout=180.0,
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_check_framing_and_occlusion(
+        armature_name: str = "",
+        camera_name: str = "",
+        frame: int = 1,
+    ) -> str:
+        """Check whether the digital human's head and upper body are cleanly framed and unobstructed by foreground props."""
+        res = await rpc.call(
+            "dh_check_framing",
+            {"armature_name": armature_name, "camera_name": camera_name, "frame": int(frame)},
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_render_preview(
+        frame: int = 1,
+        camera_name: str = "",
+        width: int = 768,
+        height: int = 432,
+        samples: int = 16,
+        tag: str = "preview",
+    ) -> list[TextContent | ImageContent]:
+        """Render a single fast EEVEE/Cycles Metal preview frame and return it visually for character/scene inspection."""
+        _emit_event("avatar", "blender", f"渲染数字人视觉自检图 · Frame {frame}", f"{width}x{height} · {tag}", None)
+        res = await rpc.call(
+            "render_preview",
+            {
+                "frame": int(frame),
+                "camera_name": camera_name,
+                "width": int(width),
+                "height": int(height),
+                "samples": int(samples),
+                "tag": tag,
+            },
+        )
+        return [
+            TextContent(type="text", text=json.dumps(res, ensure_ascii=False)),
+            _image_to_mcp_content(Path(res["path"]), max_dim=960),
+        ]
+
+    @mcp.tool()
+    async def dh_render_lipsync_contact_sheet(
+        frames_csv: str = "",
+        tile_width: int = 448,
+        tile_height: int = 252,
+        samples: int = 12,
+    ) -> list[TextContent | ImageContent]:
+        """Render a 6-panel lip-sync & gesture audit contact sheet (Opening, Viseme_PP bilabial, Viseme_aa open, Viseme_ou rounded, Gesture Peak, Closing) for visual QA."""
+        tl = json.loads(timeline_file.read_text(encoding="utf-8")) if timeline_file.is_file() else {}
+        frames = (
+            [int(x.strip()) for x in frames_csv.split(",") if x.strip().isdigit()]
+            if frames_csv.strip()
+            else [int(f) for f in (tl.get("audit_frames") or [])]
+        )
+        labels = list(tl.get("audit_labels") or [])
+        _emit_event("baking", "blender", "渲染 6 宫格口型/闭唇/手势验收图", f"frames={frames or 'auto-6'}", 0.72)
+        res = await rpc.call(
+            "render_contact_sheet",
+            {"frames": frames, "tile_width": int(tile_width), "tile_height": int(tile_height), "samples": int(samples)},
+        )
+        out_path = Path(res["path"]).with_suffix(".jpg")
+        if res.get("tiles"):
+            _stitch_labeled_contact_sheet(res["tiles"], labels, out_path, int(res["tile_width"]), int(res["tile_height"]))
+        else:
+            out_path = Path(res["path"])
+        return [
+            TextContent(type="text", text=json.dumps({"path": str(out_path), "frames": res.get("frames"), "labels": labels}, ensure_ascii=False)),
+            _image_to_mcp_content(out_path, max_dim=1200),
+        ]
+
+    @mcp.tool()
+    async def dh_render_and_compose(
+        frame_start: int = 1,
+        frame_end: int = 0,
+        burn_subtitles: bool = True,
+    ) -> str:
+        """Render the full Blender 5.3 PNG sequence (EEVEE/Cycles Metal), compose with Qwen3-TTS audio & ASS subtitles via FFmpeg, and run QC."""
+        cfg = _load_cfg()
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else {"tracks": []}
+        fps = int(cfg.get("fps") or 24)
+        width = int(cfg.get("width") or 1280)
+        height = int(cfg.get("height") or 720)
+        aspect_ratio = str(cfg.get("aspect_ratio") or "16:9")
+        samples = int(cfg.get("render_samples") or 24)
+        resolved_end = int(frame_end) if int(frame_end) > 0 else int(manifest.get("total_frames") or fps * 5)
+        progress_file = ws / "render_progress.json"
+        progress_file.unlink(missing_ok=True)
+
+        _emit_event("rendering", "render", f"启动数字人动画渲染 ({frame_start}–{resolved_end} 帧)", f"{width}x{height} @ {fps}fps · {cfg.get('dh_render_engine', 'EEVEE')} Metal", 0.76)
+
+        stop_mon = asyncio.Event()
+
+        async def _monitor() -> None:
+            last_cur = 0
+            while not stop_mon.is_set():
+                await asyncio.sleep(1.5)
+                if progress_file.is_file():
+                    try:
+                        p = json.loads(progress_file.read_text(encoding="utf-8"))
+                        cur = int(p.get("rendered") or 0)
+                        tot = max(1, int(p.get("total") or 1))
+                        if cur > last_cur:
+                            last_cur = cur
+                            frac = 0.76 + 0.17 * (cur / float(tot))
+                            _emit_event("rendering", "render", f"数字人渲染进度 {cur}/{tot} 帧 ({int(round(cur * 100 / tot))}%)", f"已用 {p.get('elapsed_sec', 0)}s · 预计剩余 {p.get('eta_sec', 0)}s", round(frac, 3))
+                    except Exception:
+                        pass
+
+        mon_task = asyncio.create_task(_monitor())
+        try:
+            render_res = await rpc.call(
+                "render_animation",
+                {
+                    "frame_start": int(frame_start),
+                    "frame_end": resolved_end,
+                    "width": width,
+                    "height": height,
+                    "samples": samples,
+                    "progress_file": str(progress_file),
+                    "clean_frames": True,
+                },
+                timeout=3600.0,
+            )
+        finally:
+            stop_mon.set()
+            await asyncio.gather(mon_task, return_exceptions=True)
+
+        _emit_event("rendering", "render", "FFmpeg 音画与中文精准字幕封装", "合成 PNG 帧序列 + Qwen3-TTS 声纹配音 + -16 LUFS 响度归一", 0.94)
+        out_video = ws / "out" / "final.mp4"
+        out_poster = ws / "out" / "poster.jpg"
+        qc = await asyncio.to_thread(
+            compose_blender_video,
+            frames_dir=ws / "frames",
+            audio_tracks=manifest.get("tracks") or [],
+            out_video=out_video,
+            out_poster=out_poster,
+            fps=fps,
+            width=width,
+            height=height,
+            aspect_ratio=aspect_ratio,  # type: ignore[arg-type]
+            burn_subtitles=bool(burn_subtitles and cfg.get("enable_subtitles", True)),
+        )
+        (ws / "out" / "qc.json").write_text(qc.model_dump_json(indent=2), encoding="utf-8")
+        _emit_event(
+            "qc",
+            "qc",
+            "数字人成片质量门禁通过" if qc.passed else "数字人成片质量门禁告警",
+            f"{qc.width}x{qc.height} · {qc.duration_sec:.1f}s · {qc.video_codec}/{qc.audio_codec}" + (f" · issues={qc.issues}" if qc.issues else ""),
+            0.96,
+        )
+        return json.dumps({"video_path": str(out_video), "poster_path": str(out_poster), "render": render_res, "qc": qc.model_dump()}, ensure_ascii=False, indent=2)
+
+    return mcp
+
+
+def run_digital_human_mcp_stdio(*, workspace: Path, socket_path: Path | None = None) -> int:
+    server = create_digital_human_mcp_server(workspace=workspace, socket_path=socket_path)
+    server.run(transport="stdio")
+    return 0

@@ -1,0 +1,596 @@
+"""Digital Human & Avatar Driven Generation Engine (paradigm_code = 'digital_human').
+
+Orchestrates Google GNM Body v4 + Blender 5.3 + Codex CLI (`gpt-6.3-astra`) + local Qwen3-TTS Base-bf16
++ local mlx-whisper/pypinyin Mandarin forced alignment for reusable, lip-synced, gesture-anchored digital human videos.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import signal
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from reelduct.agent.config import AgentConfig
+from reelduct.agent.engines.base import EmitFn, EngineResult, VideoEngine
+from reelduct.agent.engines.blender_orchestration.cli_adapters import McpServerSpec, run_orchestrator_cli
+from reelduct.agent.engines.blender_orchestration.engine import resolve_blender_dimensions
+from reelduct.agent.engines.blender_orchestration.mcp_server import BlenderRpcClient
+from reelduct.agent.engines.blender_orchestration.video_composer import compose_blender_video
+from reelduct.agent.engines.digital_human.avatar_store import AvatarStore, sanitize_asset_id
+from reelduct.agent.engines.digital_human.gnm_loader import ensure_gnm_v4_weights
+from reelduct.agent.engines.digital_human.prompts import (
+    build_digital_human_blueprint_prompt,
+    build_digital_human_execution_prompt,
+)
+from reelduct.agent.engines.programmatic.qc import inspect_video_qc
+from reelduct.agent.evolution import EvolutionMemory
+from reelduct.core.models import GenerationOptions
+from reelduct.core.protocol import RunDispatchMessage
+
+DH_QUALITY_SAMPLES: dict[str, int] = {
+    "preview": 16,
+    "standard": 24,
+    "cinema": 48,
+}
+
+
+def _extract_json_block(text: str) -> dict[str, Any] | None:
+    s = (text or "").strip()
+    if not s:
+        return None
+    if "```json" in s:
+        try:
+            obj = json.loads(s.split("```json", 1)[1].split("```", 1)[0].strip())
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    first = s.find("{")
+    last = s.rfind("}")
+    if first != -1 and last > first:
+        try:
+            obj = json.loads(s[first : last + 1])
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return None
+
+
+def _normalize_dh_storyboard(sb: dict[str, Any], dispatch: RunDispatchMessage) -> dict[str, Any]:
+    """Ensure `performance` and `scenes` stay synchronized for both GNM protocol & Web UI editor."""
+    opts = dispatch.options
+    perf = sb.get("performance") if isinstance(sb.get("performance"), list) and sb["performance"] else None
+    scenes = sb.get("scenes") if isinstance(sb.get("scenes"), list) and sb["scenes"] else None
+    items = perf or scenes or []
+    normalized: list[dict[str, Any]] = []
+    for idx, it in enumerate(items, start=1):
+        if not isinstance(it, dict):
+            continue
+        txt = str(it.get("text") or it.get("narration") or "").strip()
+        if not txt:
+            continue
+        entry = {
+            **it,
+            "id": str(it.get("id") or f"perf_{idx:02d}"),
+            "title": str(it.get("title") or f"段落 {idx}"),
+            "text": txt,
+            "narration": txt,
+            "expression": it.get("expression") if isinstance(it.get("expression"), dict) else {"smile": 0.5},
+            "gaze": str(it.get("gaze") or "camera"),
+            "actions": it.get("actions") if isinstance(it.get("actions"), list) else [],
+            "camera": str(it.get("camera") or "medium_shot"),
+            "visual_plan": str(it.get("visual_plan") or f"景别 {opts.dh_framing} · 视线 {it.get('gaze', 'camera')}"),
+        }
+        normalized.append(entry)
+
+    sb["paradigm"] = "digital_human"
+    sb["performance"] = normalized
+    sb["scenes"] = normalized
+    sb.setdefault("title", dispatch.project_title or "数字人口播成片")
+    sb.setdefault(
+        "character",
+        {"id": sanitize_asset_id(opts.avatar_id), "gender": opts.avatar_gender, "outfit": opts.avatar_outfit},
+    )
+    sb.setdefault(
+        "scene",
+        {"template": opts.dh_scene_template, "custom_prompt": opts.dh_scene_prompt, "lighting": "soft_studio"},
+    )
+    return sb
+
+
+def _build_dh_source_bundle(workspace: Path, dest_path: Path, max_bytes: int = 350_000) -> Path:
+    bundle: dict[str, str] = {}
+    total = 0
+    candidates: list[Path] = []
+    for name in ("storyboard.json", "project.config.json", "audio_manifest.json", "alignment.json"):
+        p = workspace / name
+        if p.is_file():
+            candidates.append(p)
+    scripts_dir = workspace / "blender_scripts"
+    if scripts_dir.is_dir():
+        candidates.extend(sorted(scripts_dir.glob("*.py")))
+    for p in candidates:
+        rel = p.relative_to(workspace).as_posix()
+        try:
+            content = p.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        if total + len(content) > max_bytes:
+            content = content[: max(0, max_bytes - total)] + "\n# ... truncated ..."
+        bundle[rel] = content
+        total += len(content)
+        if total >= max_bytes:
+            break
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
+    return dest_path
+
+
+class DigitalHumanEngine(VideoEngine):
+    """GNM Body v4 + Blender 5.3 + Codex CLI reusable digital human video production engine."""
+
+    paradigm_code = "digital_human"
+
+    def __init__(self, config: AgentConfig, memory: EvolutionMemory) -> None:
+        self.config = config
+        self.memory = memory
+
+    def _prepare_workspace(self, project_id: str) -> Path:
+        ws = self.config.workspaces_dir / project_id
+        for sub in ("audio", "snapshots", "previews", "frames", "blender_scripts", "out"):
+            (ws / sub).mkdir(parents=True, exist_ok=True)
+
+        skills_src = self.config.digital_human_skills_dir
+        skills_dst = ws / "skills"
+        if skills_src.is_dir():
+            if skills_dst.exists():
+                shutil.rmtree(skills_dst, ignore_errors=True)
+            shutil.copytree(skills_src, skills_dst)
+            (ws / "AGENTS.md").write_text(
+                "# Reelduct GNM + Blender 5.3 Digital Human Workspace\n"
+                "Follow `skills/SKILL.md` and `skills/references/gnm_avatar_and_performance.md` "
+                "for GNM avatar grooming, bone-bound clothing, scene lighting, lip-sync alignment, and rendering.\n",
+                encoding="utf-8",
+            )
+        return ws
+
+    async def _start_blender_worker(
+        self,
+        *,
+        workspace: Path,
+        socket_path: Path,
+        env: dict[str, str],
+        load_blend: Path | None = None,
+    ) -> asyncio.subprocess.Process:
+        blender_bin = self.config.blender_bin
+        if not Path(blender_bin).is_file() and not shutil.which(blender_bin, path=env.get("PATH")):
+            raise RuntimeError(f"Mac mini 未检测到 Blender 5.3 运行时 ({blender_bin})")
+        worker_script = Path(__file__).resolve().parent.parent / "blender_orchestration" / "blender_worker.py"
+        if socket_path.exists():
+            socket_path.unlink(missing_ok=True)
+
+        cmd = [
+            blender_bin,
+            "-b",
+            "--gpu-backend",
+            "metal",
+            "-noaudio",
+            "--factory-startup",
+            "--python",
+            str(worker_script),
+            "--",
+            "--socket",
+            str(socket_path),
+            "--workspace",
+            str(workspace),
+        ]
+        if load_blend and load_blend.is_file():
+            cmd.extend(["--load-blend", str(load_blend)])
+
+        worker_log = (workspace / "blender_worker.log").open("wb")
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=str(workspace),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=worker_log,
+            stderr=asyncio.subprocess.STDOUT,
+            env=env,
+            start_new_session=(os.name == "posix"),
+        )
+        rpc = BlenderRpcClient(socket_path)
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline:
+            if proc.returncode is not None:
+                worker_log.close()
+                tail = (workspace / "blender_worker.log").read_text(encoding="utf-8", errors="replace")[-800:]
+                raise RuntimeError(f"Blender 5.3 Worker 启动失败 (exit={proc.returncode}): {tail}")
+            if socket_path.exists():
+                try:
+                    await rpc.call("ping", timeout=5.0)
+                    worker_log.close()
+                    return proc
+                except Exception:
+                    pass
+            await asyncio.sleep(0.35)
+        worker_log.close()
+        await self._stop_blender_worker(proc, socket_path)
+        raise TimeoutError("Blender 5.3 Worker 启动超时（30s 内未就绪）")
+
+    @staticmethod
+    async def _stop_blender_worker(proc: asyncio.subprocess.Process | None, socket_path: Path) -> None:
+        if proc is None:
+            return
+        if proc.returncode is None:
+            try:
+                if socket_path.exists():
+                    await BlenderRpcClient(socket_path).call("shutdown", timeout=3.0)
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
+            except Exception:
+                pass
+        if proc.returncode is None:
+            try:
+                if os.name == "posix":
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                else:
+                    proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=4.0)
+            except Exception:
+                try:
+                    if os.name == "posix":
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    else:
+                        proc.kill()
+                except Exception:
+                    pass
+        socket_path.unlink(missing_ok=True)
+
+    async def execute(
+        self,
+        dispatch: RunDispatchMessage,
+        emit: EmitFn,
+        cancel_event: asyncio.Event,
+    ) -> EngineResult:
+        opts: GenerationOptions = dispatch.options
+        cli_backend = (opts.cli_backend or "codex").strip() or "codex"
+        env = self.config.build_env()
+        ws = self._prepare_workspace(dispatch.project_id)
+        store = AvatarStore(self.config.avatars_dir, self.config.scenes_dir)
+        avatar_id = sanitize_asset_id(opts.avatar_id)
+
+        width, height = resolve_blender_dimensions(opts.aspect_ratio, opts.dh_quality)
+        fps = int(opts.fps or 24)
+        if fps not in (24, 25, 30):
+            fps = 24
+        render_samples = DH_QUALITY_SAMPLES.get(opts.dh_quality, 24)
+
+        proj_cfg = {
+            "project_id": dispatch.project_id,
+            "title": dispatch.project_title,
+            "paradigm": self.paradigm_code,
+            "aspect_ratio": opts.aspect_ratio,
+            "width": width,
+            "height": height,
+            "fps": fps,
+            "voice": opts.voice,
+            "language": opts.language,
+            "voice_instruct": opts.voice_instruct,
+            "avatar_id": avatar_id,
+            "avatar_create_prompt": opts.avatar_create_prompt,
+            "avatar_gender": opts.avatar_gender,
+            "avatar_outfit": opts.avatar_outfit,
+            "dh_scene_template": opts.dh_scene_template,
+            "dh_scene_prompt": opts.dh_scene_prompt,
+            "dh_framing": opts.dh_framing,
+            "dh_render_engine": opts.dh_render_engine,
+            "dh_quality": opts.dh_quality,
+            "render_samples": render_samples,
+            "dh_speech_speed": opts.dh_speech_speed,
+            "enable_subtitles": opts.enable_subtitles,
+        }
+        (ws / "project.config.json").write_text(json.dumps(proj_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        evolution_section = self.memory.render_prompt_section()
+
+        # =====================================================================
+        # STAGE 1: Performance Protocol Blueprint (No TTS / No Blender Render)
+        # =====================================================================
+        if dispatch.mode == "script":
+            await emit(
+                "scripting",
+                "status",
+                "策划数字人表演与分镜蓝图",
+                f"角色={avatar_id} · 场景={opts.dh_scene_template} · 由 {cli_backend} 生成台词、表情、关键词手势与运镜协议",
+                0.08,
+                {"cli_backend": cli_backend, "avatar_id": avatar_id},
+            )
+            sb_path = ws / "storyboard.json"
+            existing_sb = None
+            if sb_path.is_file():
+                try:
+                    existing_sb = json.loads(sb_path.read_text(encoding="utf-8"))
+                except Exception:
+                    existing_sb = None
+
+            prompt = build_digital_human_blueprint_prompt(
+                dispatch,
+                existing_avatars=[a.model_dump() for a in store.list_avatars()],
+                evolution_section=evolution_section,
+                existing_storyboard=existing_sb,
+            )
+            cli_res = await run_orchestrator_cli(
+                config=self.config,
+                cli_backend=cli_backend,
+                workspace=ws,
+                prompt=prompt,
+                env=env,
+                emit=emit,
+                cancel_event=cancel_event,
+                mcp_spec=None,
+                model=opts.model,
+                reasoning_effort=opts.reasoning_effort,
+                codex_thread_id=dispatch.codex_thread_id if dispatch.is_followup else None,
+                agy_conversation_id=dispatch.agy_conversation_id if dispatch.is_followup else None,
+                qoder_session_id=dispatch.qoder_session_id if dispatch.is_followup else None,
+                timeout_sec=360,
+                role_label="数字人表演导演",
+            )
+            if cli_res.returncode != 0:
+                raise RuntimeError(f"数字人蓝图策划失败 ({cli_backend} exit={cli_res.returncode}): {cli_res.stderr_tail[:400]}")
+
+            storyboard: dict[str, Any] | None = None
+            if sb_path.is_file():
+                try:
+                    storyboard = json.loads(sb_path.read_text(encoding="utf-8"))
+                except Exception:
+                    storyboard = None
+            if not storyboard or not (storyboard.get("performance") or storyboard.get("scenes")):
+                parsed = _extract_json_block(cli_res.last_message)
+                if parsed and (parsed.get("performance") or parsed.get("scenes")):
+                    storyboard = parsed
+            if not storyboard or not (storyboard.get("performance") or storyboard.get("scenes")):
+                raise RuntimeError("导演 CLI 未输出包含有效 performance/scenes 的数字人表演蓝图")
+
+            storyboard = _normalize_dh_storyboard(storyboard, dispatch)
+            sb_path.write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            seg_cnt = len(storyboard["scenes"])
+            summary = cli_res.last_message.strip() or (
+                f"数字人表演蓝图已生成（共 {seg_cnt} 段台词 · 角色 `{avatar_id}` · 场景 `{opts.dh_scene_template}`）。"
+                "请在右侧审阅口播文案、表情与关键词手势锚点，确认后点击「审批蓝图并生成数字人视频」。"
+            )
+            return EngineResult(
+                mode="script",
+                storyboard_path=sb_path,
+                storyboard=storyboard,
+                assistant_summary=summary,
+                codex_thread_id=cli_res.codex_thread_id,
+                agy_conversation_id=cli_res.agy_conversation_id,
+                qoder_session_id=cli_res.qoder_session_id,
+                cli_backend=cli_backend,
+                model_used=cli_res.model_used or opts.model,
+            )
+
+        # =====================================================================
+        # STAGE 2: GNM Avatar (Reuse or Create) + Audio Alignment + Blender 5.3
+        # =====================================================================
+        sb_path = ws / "storyboard.json"
+        if dispatch.approved_storyboard and (
+            dispatch.approved_storyboard.get("performance") or dispatch.approved_storyboard.get("scenes")
+        ):
+            norm_sb = _normalize_dh_storyboard(dict(dispatch.approved_storyboard), dispatch)
+            sb_path.write_text(json.dumps(norm_sb, ensure_ascii=False, indent=2), encoding="utf-8")
+        if not sb_path.is_file():
+            raise RuntimeError("未找到已审批的数字人表演蓝图 storyboard.json")
+
+        avatar_exists = store.has_avatar(avatar_id)
+        force_recreate = bool(opts.avatar_create_prompt.strip() and not avatar_exists)
+        if not avatar_exists:
+            await emit("avatar", "avatar", "校验 Google GNM v4 权重缓存", f"检查 {self.config.gnm_cache_dir}/v4_0...", 0.06, None)
+            await asyncio.to_thread(ensure_gnm_v4_weights, self.config.gnm_cache_dir)
+
+        out_video = ws / "out" / "final.mp4"
+        out_poster = ws / "out" / "poster.jpg"
+        out_qc = ws / "out" / "qc.json"
+        is_iterate = bool(dispatch.is_followup and (ws / "scene.blend").is_file() and out_video.is_file())
+        if out_video.is_file():
+            out_video.replace(ws / "out" / "prev_final.mp4")
+
+        short_run = "".join(ch for ch in dispatch.run_id if ch.isalnum())[-12:] or str(int(time.time()))
+        socket_path = Path("/tmp") / f"rd_dh_{short_run}.sock"
+        events_file = ws / "mcp_events.jsonl"
+        events_file.unlink(missing_ok=True)
+
+        await emit(
+            "preparing",
+            "avatar",
+            "启动 Blender 5.3 数字人制片工作节点",
+            f"{width}×{height} @ {fps}fps · {opts.dh_render_engine} Metal · 角色={avatar_id} ({'复用' if avatar_exists else '首次构建'})",
+            0.09,
+            {"avatar_id": avatar_id, "avatar_reused": avatar_exists},
+        )
+
+        worker_proc = await self._start_blender_worker(
+            workspace=ws,
+            socket_path=socket_path,
+            env=env,
+            load_blend=(ws / "scene.blend") if is_iterate else None,
+        )
+
+        stop_tail = asyncio.Event()
+
+        async def _tail_mcp_events() -> None:
+            offset = 0
+            while not stop_tail.is_set():
+                if events_file.is_file():
+                    try:
+                        with events_file.open("r", encoding="utf-8", errors="replace") as fh:
+                            fh.seek(offset)
+                            for line in fh:
+                                s = line.strip()
+                                if not s:
+                                    continue
+                                try:
+                                    rec = json.loads(s)
+                                except Exception:
+                                    continue
+                                await emit(
+                                    str(rec.get("stage") or "avatar"),
+                                    str(rec.get("kind") or "mcp"),
+                                    str(rec.get("title") or ""),
+                                    str(rec.get("detail") or ""),
+                                    rec.get("progress"),
+                                    None,
+                                )
+                            offset = fh.tell()
+                    except Exception:
+                        pass
+                await asyncio.sleep(0.4)
+
+        tail_task = asyncio.create_task(_tail_mcp_events())
+        try:
+            mcp_env: dict[str, str] = {
+                "REELDUCT_TTS_URL": self.config.tts_url,
+                "REELDUCT_AGENT_HOME": str(self.config.agent_home),
+                "REELDUCT_GNM_CACHE_DIR": str(self.config.gnm_cache_dir),
+                "REELDUCT_AVATARS_DIR": str(self.config.avatars_dir),
+                "REELDUCT_SCENES_DIR": str(self.config.scenes_dir),
+            }
+            mcp_spec = McpServerSpec(
+                name="reelduct_digital_human",
+                command=sys.executable,
+                args=["-m", "reelduct.cli", "digital-human-mcp", "--workspace", str(ws), "--socket", str(socket_path)],
+                env=mcp_env,
+            )
+
+            exec_prompt = build_digital_human_execution_prompt(
+                dispatch,
+                avatar_exists=avatar_exists,
+                force_recreate_avatar=force_recreate,
+                width=width,
+                height=height,
+                fps=fps,
+                render_samples=render_samples,
+                evolution_section=evolution_section,
+            )
+
+            cli_res = await run_orchestrator_cli(
+                config=self.config,
+                cli_backend=cli_backend,
+                workspace=ws,
+                prompt=exec_prompt,
+                env=env,
+                emit=emit,
+                cancel_event=cancel_event,
+                mcp_spec=mcp_spec,
+                model=opts.model,
+                reasoning_effort=opts.reasoning_effort,
+                codex_thread_id=dispatch.codex_thread_id if is_iterate else None,
+                agy_conversation_id=dispatch.agy_conversation_id if is_iterate else None,
+                qoder_session_id=dispatch.qoder_session_id if is_iterate else None,
+                timeout_sec=max(3600, self.config.run_timeout_sec * 3),
+                role_label="数字人美术与表演导演",
+            )
+
+            # Deterministic safety fallback if Director exited before calling `dh_render_and_compose`
+            if not out_video.is_file() or out_video.stat().st_size < 10_000:
+                await emit(
+                    "rendering",
+                    "render",
+                    "执行确定性数字人兜底渲染与封装",
+                    "自动补齐未完成的对齐/烘焙/Metal 渲染与 FFmpeg 音画封装...",
+                    0.82,
+                    None,
+                )
+                rpc = BlenderRpcClient(socket_path)
+                scene_info = await rpc.call("inspect_scene", timeout=30.0)
+                if not (scene_info.get("armatures") or []):
+                    av = store.get_avatar(avatar_id)
+                    if av:
+                        await rpc.call("dh_load_avatar", {"blend_path": av["blend_path"]})
+                    else:
+                        await rpc.call(
+                            "dh_build_gnm_avatar",
+                            {
+                                "gnm_cache_dir": str(self.config.gnm_cache_dir),
+                                "avatar_id": avatar_id,
+                                "gender": opts.avatar_gender,
+                            },
+                        )
+                manifest = {}
+                mf_p = ws / "audio_manifest.json"
+                if mf_p.is_file():
+                    manifest = json.loads(mf_p.read_text(encoding="utf-8"))
+                tl_p = ws / "timeline.json"
+                if tl_p.is_file():
+                    await rpc.call("dh_bake_timeline", {"armature_name": "", "body_mesh_name": "", "timeline_json_path": str(tl_p)})
+                f_end = int(manifest.get("total_frames") or fps * 5)
+                await rpc.call(
+                    "render_animation",
+                    {
+                        "frame_start": 1,
+                        "frame_end": max(fps, f_end),
+                        "width": width,
+                        "height": height,
+                        "samples": render_samples,
+                        "clean_frames": True,
+                    },
+                    timeout=2400.0,
+                )
+                qc = await asyncio.to_thread(
+                    compose_blender_video,
+                    frames_dir=ws / "frames",
+                    audio_tracks=manifest.get("tracks") or [],
+                    out_video=out_video,
+                    out_poster=out_poster,
+                    fps=fps,
+                    width=width,
+                    height=height,
+                    aspect_ratio=opts.aspect_ratio,
+                    burn_subtitles=opts.enable_subtitles,
+                    env=env,
+                )
+                out_qc.write_text(qc.model_dump_json(indent=2), encoding="utf-8")
+            else:
+                qc = inspect_video_qc(
+                    out_video,
+                    expected_aspect_ratio=opts.aspect_ratio,
+                    expected_width=width,
+                    expected_height=height,
+                    env=env,
+                    min_duration_sec=1.0,
+                )
+                out_qc.write_text(qc.model_dump_json(indent=2), encoding="utf-8")
+
+            if not qc.passed:
+                raise RuntimeError(f"数字人成片质量门禁未通过: {'; '.join(qc.issues)}")
+
+            source_bundle = _build_dh_source_bundle(ws, ws / "out" / "source_bundle.json")
+            final_sb = json.loads(sb_path.read_text(encoding="utf-8")) if sb_path.is_file() else None
+            summary = cli_res.last_message.strip() or (
+                f"GNM + Blender 5.3 数字人成片交付完成（角色 `{avatar_id}` · {qc.width}×{qc.height} · {qc.duration_sec:.1f}s），已通过口型、构图与编码质量门禁。"
+            )
+            return EngineResult(
+                mode="render",
+                video_path=out_video,
+                poster_path=out_poster if out_poster.is_file() else None,
+                qc_path=out_qc,
+                storyboard_path=sb_path if sb_path.is_file() else None,
+                source_bundle_path=source_bundle,
+                qc=qc,
+                storyboard=final_sb,
+                assistant_summary=summary,
+                codex_thread_id=cli_res.codex_thread_id,
+                agy_conversation_id=cli_res.agy_conversation_id,
+                qoder_session_id=cli_res.qoder_session_id,
+                cli_backend=cli_backend,
+                model_used=cli_res.model_used or opts.model,
+            )
+        finally:
+            stop_tail.set()
+            await asyncio.gather(tail_task, return_exceptions=True)
+            await self._stop_blender_worker(worker_proc, socket_path)

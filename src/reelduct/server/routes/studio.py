@@ -289,6 +289,16 @@ async def create_project(
         auto_remove_silence=opts.auto_remove_silence,
         edit_audio_mode=opts.edit_audio_mode,
         subtitle_style=opts.subtitle_style,
+        avatar_id=opts.avatar_id,
+        avatar_create_prompt=opts.avatar_create_prompt,
+        avatar_gender=opts.avatar_gender,
+        avatar_outfit=opts.avatar_outfit,
+        dh_scene_template=opts.dh_scene_template,
+        dh_scene_prompt=opts.dh_scene_prompt,
+        dh_framing=opts.dh_framing,
+        dh_render_engine=opts.dh_render_engine,
+        dh_quality=opts.dh_quality,
+        dh_speech_speed=opts.dh_speech_speed,
     )
     run = db.create_run(
         project_id=project["id"],
@@ -411,7 +421,7 @@ async def approve_script_and_render(
 
     opts = body.options or GenerationOptions(
         aspect_ratio=project["aspect_ratio"],
-        fps=project.get("fps") or (24 if project["paradigm"] == "agent_orchestration" else 30),
+        fps=project.get("fps") or (24 if project["paradigm"] in ("agent_orchestration", "digital_human") else 30),
         voice=project["voice"],
         language=project["language"],
         voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
@@ -439,6 +449,16 @@ async def approve_script_and_render(
         auto_remove_silence=project.get("auto_remove_silence", False),
         edit_audio_mode=project.get("edit_audio_mode") or "enhance_original",
         subtitle_style=project.get("subtitle_style") or "clean_zh",
+        avatar_id=project.get("avatar_id") or "presenter_001",
+        avatar_create_prompt=project.get("avatar_create_prompt") or "",
+        avatar_gender=project.get("avatar_gender") or "female",
+        avatar_outfit=project.get("avatar_outfit") or "smart_casual",
+        dh_scene_template=project.get("dh_scene_template") or "tech_studio",
+        dh_scene_prompt=project.get("dh_scene_prompt") or "",
+        dh_framing=project.get("dh_framing") or "half_body",
+        dh_render_engine=project.get("dh_render_engine") or "EEVEE",
+        dh_quality=project.get("dh_quality") or "standard",
+        dh_speech_speed=project.get("dh_speech_speed") or 1.0,
     )
     if project["paradigm"] == "video_editing":
         if not opts.source_url and project.get("source_url"):
@@ -490,6 +510,16 @@ async def approve_script_and_render(
         auto_remove_silence=opts.auto_remove_silence,
         edit_audio_mode=opts.edit_audio_mode,
         subtitle_style=opts.subtitle_style,
+        avatar_id=opts.avatar_id,
+        avatar_create_prompt=opts.avatar_create_prompt,
+        avatar_gender=opts.avatar_gender,
+        avatar_outfit=opts.avatar_outfit,
+        dh_scene_template=opts.dh_scene_template,
+        dh_scene_prompt=opts.dh_scene_prompt,
+        dh_framing=opts.dh_framing,
+        dh_render_engine=opts.dh_render_engine,
+        dh_quality=opts.dh_quality,
+        dh_speech_speed=opts.dh_speech_speed,
     )
     prompt_text = body.note.strip() or (
         "已审批多模态分镜脚本，请按已锁定分镜调用视频生成模型渲染并封装高清成片。"
@@ -500,7 +530,11 @@ async def approve_script_and_render(
             else (
                 "已审批视频编辑与增强方案，请按已锁定方案调用本地后期 MCP 工具完成精剪、调色、字幕、Before/After 视觉自检并封装高清成片。"
                 if project["paradigm"] == "video_editing"
-                else "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+                else (
+                    "已审批数字人表演蓝图，请按已锁定台词、表情与关键词手势在 Blender 5.3 + Google GNM v4 中构建或复用角色与演播室、完成中文语音音素强对齐、口型视觉自检并渲染封装高清成片。"
+                    if project["paradigm"] == "digital_human"
+                    else "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+                )
             )
         )
     )
@@ -557,7 +591,7 @@ async def send_followup(
             raise HTTPException(status_code=409, detail="当前项目已有任务在执行中，请等待完成或先中止当前任务")
     opts = body.options or GenerationOptions(
         aspect_ratio=project["aspect_ratio"],
-        fps=project.get("fps") or (24 if project["paradigm"] == "agent_orchestration" else 30),
+        fps=project.get("fps") or (24 if project["paradigm"] in ("agent_orchestration", "digital_human") else 30),
         voice=project["voice"],
         language=project["language"],
         voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
@@ -585,6 +619,16 @@ async def send_followup(
         auto_remove_silence=project.get("auto_remove_silence", False),
         edit_audio_mode=project.get("edit_audio_mode") or "enhance_original",
         subtitle_style=project.get("subtitle_style") or "clean_zh",
+        avatar_id=project.get("avatar_id") or "presenter_001",
+        avatar_create_prompt=project.get("avatar_create_prompt") or "",
+        avatar_gender=project.get("avatar_gender") or "female",
+        avatar_outfit=project.get("avatar_outfit") or "smart_casual",
+        dh_scene_template=project.get("dh_scene_template") or "tech_studio",
+        dh_scene_prompt=project.get("dh_scene_prompt") or "",
+        dh_framing=project.get("dh_framing") or "half_body",
+        dh_render_engine=project.get("dh_render_engine") or "EEVEE",
+        dh_quality=project.get("dh_quality") or "standard",
+        dh_speech_speed=project.get("dh_speech_speed") or 1.0,
     )
     if project["paradigm"] == "video_editing":
         if not opts.source_url and project.get("source_url"):
@@ -632,6 +676,16 @@ async def send_followup(
         auto_remove_silence=opts.auto_remove_silence,
         edit_audio_mode=opts.edit_audio_mode,
         subtitle_style=opts.subtitle_style,
+        avatar_id=opts.avatar_id,
+        avatar_create_prompt=opts.avatar_create_prompt,
+        avatar_gender=opts.avatar_gender,
+        avatar_outfit=opts.avatar_outfit,
+        dh_scene_template=opts.dh_scene_template,
+        dh_scene_prompt=opts.dh_scene_prompt,
+        dh_framing=opts.dh_framing,
+        dh_render_engine=opts.dh_render_engine,
+        dh_quality=opts.dh_quality,
+        dh_speech_speed=opts.dh_speech_speed,
     )
     run = db.create_run(
         project_id=project_id,
