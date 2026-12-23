@@ -54,6 +54,28 @@ export interface VideoApiConfig {
   default_model_override: string;
 }
 
+export interface DownloaderPluginInfo {
+  id: string;
+  label: string;
+  available: boolean;
+  version: string;
+  supported_hint: string;
+  hint: string;
+}
+
+export interface DownloaderConfig {
+  cookie_configured: boolean;
+  masked_cookie: string;
+  user_agent: string;
+}
+
+export interface SourceVideoUploadResult {
+  upload_id: string;
+  filename: string;
+  stored_name: string;
+  size_bytes: number;
+}
+
 export interface CliModelOption {
   id: string;
   label: string;
@@ -96,6 +118,11 @@ export interface NodeCapabilities {
   blender_metal_ready?: boolean;
   mcp_server_ready?: boolean;
   asset3d_provider_configured?: boolean;
+  ghost_downloader_available?: boolean;
+  ghost_downloader_version?: string;
+  whisper_available?: boolean;
+  video_edit_mcp_ready?: boolean;
+  downloader_plugins?: DownloaderPluginInfo[];
   tts_available: boolean;
   tts_model: string;
   remotion_ready: boolean;
@@ -139,6 +166,10 @@ export interface StoryboardScene {
   character_action?: string;
   audio_cue?: string;
   duration_sec?: number;
+  start_sec?: number;
+  end_sec?: number;
+  speed?: number;
+  subtitle_translation?: string;
   mode?: "text_to_video" | "first_frame_to_video" | "reference_to_video";
   voice?: string;
   language?: string;
@@ -168,9 +199,38 @@ export interface StoryboardCharacterSpec {
   materials?: string;
 }
 
+export interface StoryboardSourceInfo {
+  filename?: string;
+  plugin_id?: string;
+  file_size_mb?: number;
+  width?: number;
+  height?: number;
+  aspect_ratio?: string;
+  fps?: number;
+  duration_sec?: number;
+  video_codec?: string;
+  has_audio?: boolean;
+  loudness_lufs?: number | null;
+  diagnostics?: string[];
+}
+
+export interface StoryboardEnhancementPlan {
+  target_aspect_ratio?: string;
+  reframe_mode?: string;
+  color_grade_preset?: string;
+  denoise?: boolean;
+  stabilize?: boolean;
+  sharpen?: number;
+  remove_silence?: boolean;
+  audio_mode?: string;
+  subtitle_style?: string;
+  notes?: string;
+}
+
 export interface StoryboardDoc {
   title?: string;
   subtitle?: string;
+  theme_summary?: string;
   paradigm?: string;
   blender_style?: string;
   visual_style?: string;
@@ -180,6 +240,8 @@ export interface StoryboardDoc {
   world_bible?: StoryboardWorldBible;
   concept_assets?: StoryboardConceptAsset[];
   characters?: StoryboardCharacterSpec[];
+  source_info?: StoryboardSourceInfo;
+  enhancement_plan?: StoryboardEnhancementPlan;
   theme?: Record<string, string>;
   scenes: StoryboardScene[];
   [key: string]: unknown;
@@ -207,6 +269,17 @@ export interface ProjectSummary {
   blender_quality?: "preview" | "standard" | "cinema";
   enable_subtitles?: boolean;
   fps?: number;
+  source_url?: string;
+  source_upload_id?: string;
+  source_filename?: string;
+  downloader_plugin?: string;
+  edit_goal_preset?: "auto_enhance" | "social_reframe" | "highlight_cut" | "dub_and_subtitle" | "clean_watermark";
+  color_grade_preset?: "natural_clean" | "warm_cinema" | "cool_tech" | "vivid_commercial" | "none";
+  enable_denoise?: boolean;
+  enable_stabilize?: boolean;
+  auto_remove_silence?: boolean;
+  edit_audio_mode?: "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck";
+  subtitle_style?: "clean_zh" | "viral_bold" | "bilingual" | "none";
   codex_thread_id: string | null;
   agy_conversation_id?: string | null;
   qoder_session_id?: string | null;
@@ -324,6 +397,7 @@ export interface StudioBootstrap {
   native_video_models: NativeVideoModelSpec[];
   direct_api_presets: DirectApiPreset[];
   video_api_config: VideoApiConfig;
+  downloader_config?: DownloaderConfig;
   nodes: ComputeNode[];
   projects: ProjectSummary[];
   evolution_rules: EvolutionRule[];
@@ -349,6 +423,17 @@ export interface RunOptionsPayload {
   blender_render_engine?: "CYCLES" | "EEVEE";
   blender_quality?: "preview" | "standard" | "cinema";
   enable_subtitles?: boolean;
+  source_url?: string;
+  source_upload_id?: string;
+  source_filename?: string;
+  downloader_plugin?: string;
+  edit_goal_preset?: "auto_enhance" | "social_reframe" | "highlight_cut" | "dub_and_subtitle" | "clean_watermark";
+  color_grade_preset?: "natural_clean" | "warm_cinema" | "cool_tech" | "vivid_commercial" | "none";
+  enable_denoise?: boolean;
+  enable_stabilize?: boolean;
+  auto_remove_silence?: boolean;
+  edit_audio_mode?: "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck";
+  subtitle_style?: "clean_zh" | "viral_bold" | "bilingual" | "none";
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -396,6 +481,33 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  getDownloaderSettings: () =>
+    apiFetch<{ downloader_config: DownloaderConfig }>("/api/studio/settings/downloader"),
+  updateDownloaderSettings: (payload: { cookie?: string; clear_cookie?: boolean; user_agent?: string }) =>
+    apiFetch<{ downloader_config: DownloaderConfig }>("/api/studio/settings/downloader", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  uploadSourceVideo: async (file: File): Promise<SourceVideoUploadResult> => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/studio/uploads/video", {
+      method: "POST",
+      credentials: "same-origin",
+      body: form,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = await res.json();
+        if (body?.detail) msg = String(body.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as SourceVideoUploadResult;
+  },
   listNodes: () => apiFetch<{ nodes: ComputeNode[] }>("/api/studio/nodes"),
   listProjects: () => apiFetch<{ projects: ProjectSummary[] }>("/api/studio/projects"),
   getProject: (id: string) => apiFetch<ProjectDetail>(`/api/studio/projects/${id}`),

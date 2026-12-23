@@ -362,6 +362,15 @@ class NodeHub:
                         provider_creds["api_key"] = str(vcfg["api_key"]).strip()
                     if str(vcfg.get("base_url") or "").strip():
                         provider_creds["base_url"] = str(vcfg["base_url"]).strip()
+                if run["paradigm"] == "video_editing":
+                    dcfg = self.db.get_provider_setting("downloader_settings")
+                    headers: dict[str, str] = {}
+                    if str(dcfg.get("cookie") or "").strip():
+                        headers["Cookie"] = str(dcfg["cookie"]).strip()
+                    if str(dcfg.get("user_agent") or "").strip():
+                        headers["User-Agent"] = str(dcfg["user_agent"]).strip()
+                    if headers:
+                        provider_creds["downloader_headers_json"] = json.dumps(headers, ensure_ascii=False)
 
                 cmd = RunDispatchMessage(
                     run_id=run["id"],

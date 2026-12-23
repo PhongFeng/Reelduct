@@ -24,6 +24,8 @@ from reelduct.agent.engines.blender_orchestration.cli_adapters import load_custo
 from reelduct.agent.engines.blender_orchestration.engine import BlenderOrchestrationEngine
 from reelduct.agent.engines.native_multimodal.engine import NativeMultimodalEngine
 from reelduct.agent.engines.programmatic.engine import ProgrammaticVideoEngine
+from reelduct.agent.engines.video_editing.downloaders import DownloaderRegistry
+from reelduct.agent.engines.video_editing.engine import VideoEditingEngine
 from reelduct.agent.evolution import EvolutionMemory
 from reelduct.core.models import CliBackendInfo, CliModelOption, NodeCapabilities
 from reelduct.core.protocol import (
@@ -122,6 +124,7 @@ class ReelductAgentDaemon:
                 config, self.memory, videogen_supports_model_arg=supports_model_arg
             ),
             "agent_orchestration": BlenderOrchestrationEngine(config, self.memory),
+            "video_editing": VideoEditingEngine(config, self.memory),
         }
         self._busy_run_id: str | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
@@ -413,6 +416,13 @@ class ReelductAgentDaemon:
         _, custom_cli_infos = load_custom_orchestrator_clis(self.config.agent_home, env)
         orchestrator_clis = [*cli_backends, *custom_cli_infos]
 
+        dl_registry = DownloaderRegistry(ghd_bin=self.config.ghd_bin, agent_home=self.config.agent_home)
+        downloader_plugins = await dl_registry.probe_all(env)
+        ghd_info = next((p for p in downloader_plugins if p.id == "ghost_downloader"), None)
+        import importlib.util
+
+        whisper_ok = importlib.util.find_spec("mlx_whisper") is not None
+
         return NodeCapabilities(
             hostname=socket.gethostname(),
             platform=f"{platform.system()} {platform.machine()}",
@@ -439,6 +449,11 @@ class ReelductAgentDaemon:
             blender_metal_ready=blender_metal,
             mcp_server_ready=mcp_ready,
             asset3d_provider_configured=bool(self.config.asset3d_api_key and self.config.asset3d_provider),
+            ghost_downloader_available=bool(ghd_info and ghd_info.available),
+            ghost_downloader_version=ghd_info.version if ghd_info else "",
+            whisper_available=whisper_ok,
+            video_edit_mcp_ready=bool(mcp_ready and ffmpeg_ok),
+            downloader_plugins=downloader_plugins,
             tts_available=tts_ok,
             tts_model=tts_model,
             remotion_ready=remotion_ready,

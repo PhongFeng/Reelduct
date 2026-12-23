@@ -9,6 +9,7 @@ import {
   Film,
   Globe,
   KeyRound,
+  Link2,
   Play,
   Plus,
   Save,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import {
@@ -102,7 +104,25 @@ const ORCHESTRATION_STARTERS = [
   },
 ];
 
-const PUBLIC_TAGS = ["3D 动画", "产品演示", "科技科普", "数据简报", "广告短片", "影视概念", "品牌宣发", "创意动画"];
+const VIDEO_EDITING_STARTERS = [
+  {
+    title: "全面画质与音画精修",
+    prompt:
+      "对源视频做专业后期增强：去除低频噪声并将人声归一至广播级 -16 LUFS，采用暖调电影感调色与适度清晰度锐化，提炼精炼中文字幕烧录至底部安全区，输出流畅高清成片。",
+  },
+  {
+    title: "横屏转竖屏 9:16 社媒二创",
+    prompt:
+      "将这条视频重构为适合短视频平台的 9:16 竖屏（保留主体并使用高质感模糊背景填充避免裁切关键内容），提炼高能精华片段，叠加醒目爆款中文字幕并增强色彩对比度。",
+  },
+  {
+    title: "高能精剪 + AI 声纹重配解说",
+    prompt:
+      "自动剪除原片冗余静音停顿，精选核心画面片段，按画面节奏改写精炼中文口播脚本并用本地 Qwen3-TTS 音色重新配音（同时保留轻微原声氛围），烧录清爽中文字幕。",
+  },
+];
+
+const PUBLIC_TAGS = ["视频增强", "3D 动画", "产品演示", "科技科普", "数据简报", "广告短片", "影视概念", "品牌宣发", "创意动画"];
 
 const PROJECT_STATUS_META: Record<string, { label: string; dot: string; badge: string }> = {
   script_review: { label: "脚本待审批", dot: "dot-amber", badge: "badge-amber" },
@@ -163,6 +183,7 @@ function formatBackendBadge(cliBackend?: string): string {
 function formatParadigmShort(paradigm: string): string {
   if (paradigm === "native_multimodal") return "原生多模态";
   if (paradigm === "agent_orchestration") return "Blender 3D";
+  if (paradigm === "video_editing") return "视频编辑";
   return "代码视频";
 }
 
@@ -217,6 +238,28 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [blenderFps, setBlenderFps] = useState<number>(24);
   const [enableSubtitles, setEnableSubtitles] = useState<boolean>(true);
 
+  // Video Editing & Enhancement state (URL via pluggable Ghost-Downloader-3 OR local upload)
+  const [sourceMode, setSourceMode] = useState<"url" | "upload">("url");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [sourceUploadId, setSourceUploadId] = useState("");
+  const [sourceFilename, setSourceFilename] = useState("");
+  const [sourceUploadSizeMb, setSourceUploadSizeMb] = useState<number>(0);
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [downloaderPlugin, setDownloaderPlugin] = useState<string>("auto");
+  const [editGoalPreset, setEditGoalPreset] = useState<
+    "auto_enhance" | "social_reframe" | "highlight_cut" | "dub_and_subtitle" | "clean_watermark"
+  >("auto_enhance");
+  const [colorGradePreset, setColorGradePreset] = useState<
+    "natural_clean" | "warm_cinema" | "cool_tech" | "vivid_commercial" | "none"
+  >("natural_clean");
+  const [enableDenoise, setEnableDenoise] = useState<boolean>(false);
+  const [enableStabilize, setEnableStabilize] = useState<boolean>(false);
+  const [autoRemoveSilence, setAutoRemoveSilence] = useState<boolean>(false);
+  const [editAudioMode, setEditAudioMode] = useState<
+    "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck"
+  >("enhance_original");
+  const [subtitleStyle, setSubtitleStyle] = useState<"clean_zh" | "viral_bold" | "bilingual" | "none">("clean_zh");
+
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
   const [savingScript, setSavingScript] = useState(false);
@@ -245,6 +288,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const activeParadigm = detail?.project?.paradigm || selectedParadigm || "programmatic_code";
   const isNative = activeParadigm === "native_multimodal";
   const isOrchestration = activeParadigm === "agent_orchestration";
+  const isEditing = activeParadigm === "video_editing";
   const videoModelsList = nativeVideoModels.length > 0 ? nativeVideoModels : DEFAULT_NATIVE_MODELS;
 
   const onlineNode = nodes.find((n) => n.online) || nodes[0] || null;
@@ -254,7 +298,8 @@ export const StudioWorkspace: React.FC<Props> = ({
     onlineNode?.capabilities?.orchestrator_clis && onlineNode.capabilities.orchestrator_clis.length > 0
       ? onlineNode.capabilities.orchestrator_clis
       : cliBackends;
-  const activeCliPool = isOrchestration ? orchestratorClis : cliBackends;
+  const activeCliPool = isOrchestration || isEditing ? orchestratorClis : cliBackends;
+  const downloaderPlugins = onlineNode?.capabilities?.downloader_plugins || [];
   const activeBackendInfo = activeCliPool.find((b) => b.id === cliBackend) || null;
   const qoderBackendInfo = cliBackends.find((b) => b.id === "qoder") || null;
   const availableModels = activeBackendInfo?.models || [];
@@ -277,7 +322,8 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (
       selectedParadigm !== "programmatic_code" &&
       selectedParadigm !== "native_multimodal" &&
-      selectedParadigm !== "agent_orchestration"
+      selectedParadigm !== "agent_orchestration" &&
+      selectedParadigm !== "video_editing"
     ) {
       return;
     }
@@ -317,6 +363,22 @@ export const StudioWorkspace: React.FC<Props> = ({
         if (data.project.blender_quality) setBlenderQuality(data.project.blender_quality);
         if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
         if (data.project.fps) setBlenderFps(data.project.fps);
+      } else if (data.project.paradigm === "video_editing") {
+        setCliBackend(data.project.cli_backend || "codex");
+        setModel(data.project.model || "");
+        if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
+        setSourceUrl(data.project.source_url || "");
+        setSourceUploadId(data.project.source_upload_id || "");
+        setSourceFilename(data.project.source_filename || "");
+        setSourceMode(data.project.source_upload_id ? "upload" : "url");
+        setDownloaderPlugin(data.project.downloader_plugin || "auto");
+        if (data.project.edit_goal_preset) setEditGoalPreset(data.project.edit_goal_preset);
+        if (data.project.color_grade_preset) setColorGradePreset(data.project.color_grade_preset);
+        setEnableDenoise(Boolean(data.project.enable_denoise));
+        setEnableStabilize(Boolean(data.project.enable_stabilize));
+        setAutoRemoveSilence(Boolean(data.project.auto_remove_silence));
+        if (data.project.edit_audio_mode) setEditAudioMode(data.project.edit_audio_mode);
+        if (data.project.subtitle_style) setSubtitleStyle(data.project.subtitle_style);
       } else {
         if (data.project.cli_backend === "codex" || data.project.cli_backend === "antigravity") {
           setCliBackend(data.project.cli_backend);
@@ -338,7 +400,9 @@ export const StudioWorkspace: React.FC<Props> = ({
       setEditingScript(false);
       setFollowupMode(
         data.artifacts.length > 0 &&
-          (data.project.paradigm === "programmatic_code" || data.project.paradigm === "agent_orchestration")
+          (data.project.paradigm === "programmatic_code" ||
+            data.project.paradigm === "agent_orchestration" ||
+            data.project.paradigm === "video_editing")
           ? "render"
           : "script"
       );
@@ -450,6 +514,28 @@ export const StudioWorkspace: React.FC<Props> = ({
         enable_subtitles: enableSubtitles,
       };
     }
+    if (isEditing) {
+      return {
+        aspect_ratio: aspectRatio,
+        voice,
+        language: selectedVoiceObj?.language || "Chinese",
+        voice_instruct: voiceInstruct,
+        cli_backend: cliBackend || "codex",
+        model,
+        reasoning_effort: reasoningEffort,
+        source_url: sourceMode === "url" ? sourceUrl.trim() : "",
+        source_upload_id: sourceMode === "upload" ? sourceUploadId.trim() : "",
+        source_filename: sourceMode === "upload" ? sourceFilename.trim() : "",
+        downloader_plugin: downloaderPlugin || "auto",
+        edit_goal_preset: editGoalPreset,
+        color_grade_preset: colorGradePreset,
+        enable_denoise: enableDenoise,
+        enable_stabilize: enableStabilize,
+        auto_remove_silence: autoRemoveSilence,
+        edit_audio_mode: editAudioMode,
+        subtitle_style: subtitleStyle,
+      };
+    }
     return {
       aspect_ratio: aspectRatio,
       voice,
@@ -461,9 +547,35 @@ export const StudioWorkspace: React.FC<Props> = ({
     };
   };
 
+  const handleUploadSourceVideo = async (file: File) => {
+    setError("");
+    setUploadingVideo(true);
+    try {
+      const res = await api.uploadSourceVideo(file);
+      setSourceUploadId(res.upload_id);
+      setSourceFilename(res.filename);
+      setSourceUploadSizeMb(Number((res.size_bytes / (1024 * 1024)).toFixed(2)));
+      setSourceMode("upload");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "上传视频失败");
+    } finally {
+      setUploadingVideo(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim() || submitting) return;
+    if (isEditing && !selectedId) {
+      if (sourceMode === "url" && !sourceUrl.trim()) {
+        setError("请先粘贴要下载与编辑的视频链接（URL），或切换至「本地上传」选择视频文件");
+        return;
+      }
+      if (sourceMode === "upload" && !sourceUploadId.trim()) {
+        setError("请先选择并上传一个本地视频文件（支持 MP4 / MOV / MKV / WebM，≤500MB）");
+        return;
+      }
+    }
     setError("");
     setSubmitting(true);
     const options = buildOptions();
@@ -568,6 +680,16 @@ export const StudioWorkspace: React.FC<Props> = ({
             narration: "",
             visual_plan: "",
           }
+        : isEditing
+        ? {
+            id: `seg_${String(nextIdx).padStart(2, "0")}`,
+            title: `精选片段 ${nextIdx}`,
+            start_sec: 0,
+            end_sec: 5,
+            speed: 1.0,
+            narration: "",
+            visual_plan: "",
+          }
         : {
             id: `scene_${String(nextIdx).padStart(2, "0")}`,
             title: `第 ${nextIdx} 幕`,
@@ -640,7 +762,13 @@ export const StudioWorkspace: React.FC<Props> = ({
     ? activeStoryboard!.scenes.reduce((acc, s) => acc + Number(s.duration_sec || 5), 0)
     : 0;
 
-  const starters = isNative ? NATIVE_STARTERS : isOrchestration ? ORCHESTRATION_STARTERS : PROGRAMMATIC_STARTERS;
+  const starters = isNative
+    ? NATIVE_STARTERS
+    : isOrchestration
+    ? ORCHESTRATION_STARTERS
+    : isEditing
+    ? VIDEO_EDITING_STARTERS
+    : PROGRAMMATIC_STARTERS;
 
   return (
     <div className="studio-wrapper">
@@ -727,6 +855,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                           ? p.video_model || "happywan"
                           : p.paradigm === "agent_orchestration"
                           ? p.blender_render_engine || "CYCLES"
+                          : p.paradigm === "video_editing"
+                          ? p.color_grade_preset || "natural_clean"
                           : p.voice}
                       </span>
                       <span className={`badge ${sm.badge}`} style={{ padding: "1px 6px", fontSize: 10.5 }}>
@@ -758,6 +888,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ? "新建原生多模态视频"
                   : isOrchestration
                   ? "新建 Blender 3D 编排视频"
+                  : isEditing
+                  ? "新建视频编辑与增强任务"
                   : "新建代码程序化视频"}
               </strong>
               {statusMeta && (
@@ -1014,6 +1146,169 @@ export const StudioWorkspace: React.FC<Props> = ({
                 中文字幕
               </label>
             </div>
+          ) : isEditing ? (
+            <div className="studio-toolbar">
+              <label className="field-inline">
+                导演 CLI
+                <select
+                  className="select"
+                  value={cliBackend}
+                  onChange={(e) => {
+                    setCliBackend(e.target.value);
+                    setModel("");
+                  }}
+                >
+                  {(orchestratorClis.length > 0
+                    ? orchestratorClis
+                    : [
+                        { id: "codex", label: "Codex CLI" },
+                        { id: "antigravity", label: "Antigravity CLI (agy)" },
+                        { id: "qoder", label: "Qoder CN CLI" },
+                      ]
+                  ).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                模型
+                <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                  <option value="">
+                    默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
+                  </option>
+                  {availableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label} ({m.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                增强预设
+                <select
+                  className="select"
+                  value={editGoalPreset}
+                  onChange={(e) =>
+                    setEditGoalPreset(
+                      e.target.value as
+                        | "auto_enhance"
+                        | "social_reframe"
+                        | "highlight_cut"
+                        | "dub_and_subtitle"
+                        | "clean_watermark"
+                    )
+                  }
+                >
+                  <option value="auto_enhance">全面画质与音画精修</option>
+                  <option value="social_reframe">横屏转竖屏社媒二创</option>
+                  <option value="highlight_cut">高能精剪去冗余</option>
+                  <option value="dub_and_subtitle">AI 重配解说 + 字幕</option>
+                  <option value="clean_watermark">去水印与洁净修复</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                输出比例
+                <select
+                  className="select"
+                  value={aspectRatio}
+                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                >
+                  {aspectRatios.map((a) => (
+                    <option key={a.ratio} value={a.ratio}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                调色风格
+                <select
+                  className="select"
+                  value={colorGradePreset}
+                  onChange={(e) =>
+                    setColorGradePreset(
+                      e.target.value as "natural_clean" | "warm_cinema" | "cool_tech" | "vivid_commercial" | "none"
+                    )
+                  }
+                >
+                  <option value="natural_clean">清透自然增强</option>
+                  <option value="warm_cinema">暖调电影质感</option>
+                  <option value="cool_tech">冷调科技高反差</option>
+                  <option value="vivid_commercial">鲜明商业广告</option>
+                  <option value="none">保持原片色彩</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                音频处理
+                <select
+                  className="select"
+                  value={editAudioMode}
+                  onChange={(e) =>
+                    setEditAudioMode(
+                      e.target.value as "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck"
+                    )
+                  }
+                >
+                  <option value="enhance_original">原声人声增强 (-16 LUFS)</option>
+                  <option value="keep_original">保留原声不做处理</option>
+                  <option value="voiceover_duck">压低原声 + Qwen3-TTS 解说</option>
+                  <option value="dub_replace">Qwen3-TTS 替换全片配音</option>
+                </select>
+              </label>
+              {(editAudioMode === "dub_replace" || editAudioMode === "voiceover_duck") && (
+                <label className="field-inline">
+                  音色
+                  <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                    {voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="field-inline">
+                字幕样式
+                <select
+                  className="select"
+                  value={subtitleStyle}
+                  onChange={(e) =>
+                    setSubtitleStyle(e.target.value as "clean_zh" | "viral_bold" | "bilingual" | "none")
+                  }
+                >
+                  <option value="clean_zh">清爽中文安全区</option>
+                  <option value="viral_bold">短视频醒目大字</option>
+                  <option value="bilingual">中英双语字幕</option>
+                  <option value="none">不烧录字幕</option>
+                </select>
+              </label>
+              <label className="field-inline" style={{ cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={enableDenoise}
+                  onChange={(e) => setEnableDenoise(e.target.checked)}
+                />
+                画面降噪
+              </label>
+              <label className="field-inline" style={{ cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={enableStabilize}
+                  onChange={(e) => setEnableStabilize(e.target.checked)}
+                />
+                画面防抖
+              </label>
+              <label className="field-inline" style={{ cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={autoRemoveSilence}
+                  onChange={(e) => setAutoRemoveSilence(e.target.checked)}
+                />
+                自动去静音
+              </label>
+            </div>
           ) : (
             <div className="studio-toolbar">
               <label className="field-inline">
@@ -1150,6 +1445,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                       ? "原生多模态两阶段流程"
                       : isOrchestration
                       ? "Blender 5.3 · 5 阶段 3D MCP 制片"
+                      : isEditing
+                      ? "Ghost-Downloader-3 + 本地后期增强闭环"
                       : "两阶段可控流程"}
                   </span>
                   <span>
@@ -1157,6 +1454,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                       ? "第一步由 Qoder CN 通用大模型策划影视分镜与运镜提示词（不消耗视频额度）→ 审批锁定后再由 Qoder Agent 或直连 API 驱动 Wan / HappyWan 成片。"
                       : isOrchestration
                       ? "第一步由总导演 CLI 策划 3D 世界观、概念图、角色骨骼与分镜运镜 → 审批锁定后通过 Blender 5.3 MCP 自动完成配音定帧、概念生图、3D 建模与视觉自检、骨骼动画与 6 宫格审查、Metal GPU 渲染成片。"
+                      : isEditing
+                      ? "第一步在下方粘贴视频链接（默认由可插拔 Ghost-Downloader-3 多线程下载）或上传本地视频 → 算力节点自动执行原片体检、抽帧拼图与 mlx-whisper 语音识别，由 Codex (gpt-6.3-astra) 输出可审阅剪辑蓝图 → 审批后调用本地后期 MCP 执行精剪、画幅重构、调色、字幕、Before/After 视觉自检与高清封装。"
                       : "第一步先生成分镜与口语脚本（不限时长，按内容自然编排）→ 审阅满意后一键审批再合成语音并渲染成片。"}
                   </span>
                 </div>
@@ -1183,7 +1482,11 @@ export const StudioWorkspace: React.FC<Props> = ({
                   <div className="approval-callout">
                     <div>
                       <strong>
-                        {isOrchestration ? "3D 制片蓝图已就绪，等待你的审批" : "分镜脚本已就绪，等待你的审批"}
+                        {isOrchestration
+                          ? "3D 制片蓝图已就绪，等待你的审批"
+                          : isEditing
+                          ? "视频编辑与增强方案已就绪，等待你的审批"
+                          : "分镜脚本已就绪，等待你的审批"}
                       </strong>
                       <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
                         {isNative
@@ -1194,6 +1497,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                           ? `共 ${activeStoryboard!.scenes.length} 幕 · ${
                               activeStoryboard!.characters?.length || 0
                             } 个 3D 角色规划 · ${blenderRenderEngine} (${blenderQuality}) · 约 ${totalNarrationChars} 字旁白`
+                          : isEditing
+                          ? `共 ${activeStoryboard!.scenes.length} 个剪辑片段 · 目标画幅 ${aspectRatio} · 调色 ${colorGradePreset} · 字幕 ${subtitleStyle}`
                           : `共 ${activeStoryboard!.scenes.length} 幕 · 约 ${totalNarrationChars} 字旁白（成片时长将按真实语速自然生成）`}
                       </div>
                     </div>
@@ -1252,7 +1557,124 @@ export const StudioWorkspace: React.FC<Props> = ({
           </div>
 
           <form className="composer" onSubmit={handleSubmit}>
-            {!isNative && (
+            {isEditing && !detail && (
+              <div
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  border: "1px solid var(--border)",
+                  background: "var(--surface-2)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`filter-pill ${sourceMode === "url" ? "active" : ""}`}
+                      onClick={() => setSourceMode("url")}
+                    >
+                      <Link2 size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                      视频链接下载
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-pill ${sourceMode === "upload" ? "active" : ""}`}
+                      onClick={() => setSourceMode("upload")}
+                    >
+                      <Upload size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                      本地视频上传
+                    </button>
+                  </div>
+                  {sourceMode === "url" && (
+                    <label className="field-inline" style={{ fontSize: 11.5 }}>
+                      下载插件
+                      <select
+                        className="select"
+                        style={{ fontSize: 11.5 }}
+                        value={downloaderPlugin}
+                        onChange={(e) => setDownloaderPlugin(e.target.value)}
+                      >
+                        <option value="auto">自动（Ghost-Downloader-3 优先）</option>
+                        {downloaderPlugins.length > 0 ? (
+                          downloaderPlugins.map((dp) => (
+                            <option key={dp.id} value={dp.id} disabled={!dp.available}>
+                              {dp.label}
+                              {!dp.available ? " [离线]" : ""}
+                            </option>
+                          ))
+                        ) : (
+                          <>
+                            <option value="ghost_downloader">Ghost-Downloader-3 (默认 · 多线程/全站)</option>
+                            <option value="yt_dlp">yt-dlp (视频站点兼容)</option>
+                            <option value="direct_http">HTTP 直链流式下载</option>
+                          </>
+                        )}
+                      </select>
+                    </label>
+                  )}
+                </div>
+
+                {sourceMode === "url" ? (
+                  <input
+                    className="input"
+                    style={{ fontSize: 12.5 }}
+                    placeholder="粘贴视频链接（支持直链 MP4 / B 站 / YouTube / M3U8 等，由算力节点 Ghost-Downloader-3 下载）"
+                    value={sourceUrl}
+                    onChange={(e) => setSourceUrl(e.target.value)}
+                  />
+                ) : (
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <label
+                      className="btn"
+                      style={{ cursor: uploadingVideo ? "wait" : "pointer", padding: "6px 12px", fontSize: 12 }}
+                    >
+                      <Upload size={13} />
+                      {uploadingVideo ? "流式上传中..." : sourceUploadId ? "重新选择视频" : "选择本地视频文件 (≤500MB)"}
+                      <input
+                        type="file"
+                        accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.webm,.m4v,.avi"
+                        style={{ display: "none" }}
+                        disabled={uploadingVideo}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadSourceVideo(f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    {sourceUploadId ? (
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
+                        <span className="badge badge-active">已上传就绪</span>
+                        <span style={{ color: "var(--text)", fontWeight: 500 }}>{sourceFilename || sourceUploadId}</span>
+                        {sourceUploadSizeMb > 0 && (
+                          <span style={{ color: "var(--muted)" }}>({sourceUploadSizeMb} MB)</span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          style={{ padding: 2 }}
+                          onClick={() => {
+                            setSourceUploadId("");
+                            setSourceFilename("");
+                            setSourceUploadSizeMb(0);
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                        支持 MP4 / MOV / MKV / WebM，上传后由 Mac mini 直接拉取并分析增强
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            {!isNative && (!isEditing || editAudioMode === "dub_replace" || editAudioMode === "voiceover_duck") && (
               <input
                 className="input"
                 style={{ fontSize: 12 }}
@@ -1269,15 +1691,21 @@ export const StudioWorkspace: React.FC<Props> = ({
                     ? "描述你想生成的写实短片、广告镜头、运镜氛围与声音细节，第一步将由 Qoder 通用大模型输出可审阅的影视分镜脚本..."
                     : isOrchestration
                     ? "描述你想制作的 3D 动画主题、角色形象、场景氛围与动作故事，第一步将输出 3D 世界观、概念图计划、角色骨骼与分镜蓝图供你审批..."
+                    : isEditing
+                    ? "描述你想对源视频执行的编辑与增强要求（如：剪掉静音停顿、暖调电影感调色、转 9:16 竖屏、去右上角水印、加中文字幕或重配解说）..."
                     : "描述你想制作的视频主题、核心观点与风格（无需填时长），第一步将先输出分镜脚本供你审批..."
                   : followupMode === "script"
                   ? isNative
                     ? "输入对当前影视分镜的修改意见（如：改成一镜到底 8 秒、增强黄金时刻光影、加一段环境风声）..."
                     : isOrchestration
                     ? "输入对当前 3D 蓝图的修改意见（如：把主角配色改成白橙、增加第 3 幕特写运镜）..."
+                    : isEditing
+                    ? "输入对当前剪辑与增强蓝图的修改意见（如：只保留前 12 秒、把字幕改为醒目大字、切换冷调科技滤镜）..."
                     : "输入对当前分镜脚本的修改意见（如：增加一幕数据对比、把第 2 幕旁白写得更口语化）..."
                   : isOrchestration
                   ? "输入对当前 Blender 3D 场景/角色/灯光/运镜的增量修改意见，将直接加载现有 scene.blend 局部精修并重渲..."
+                  : isEditing
+                  ? "输入对当前成片的进一步后期微调指令（如：再提高一点亮度、把字幕字号调大、改为 9:16 竖屏），将直接复用本地源视频重编成片..."
                   : "输入对当前视频画面的迭代要求，将基于现有工程重新生成..."
               }
               value={prompt}
@@ -1317,15 +1745,19 @@ export const StudioWorkspace: React.FC<Props> = ({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting || !prompt.trim() || isRunActive}
+                disabled={submitting || uploadingVideo || !prompt.trim() || isRunActive}
               >
                 <Send size={13} />
                 {submitting
                   ? "派发中..."
                   : !detail
-                  ? "生成视频脚本"
+                  ? isEditing
+                    ? "下载分析并生成方案"
+                    : "生成视频脚本"
                   : followupMode === "script"
-                  ? "更新脚本"
+                  ? isEditing
+                    ? "更新增强方案"
+                    : "更新脚本"
                   : "生成新版本"}
               </button>
             </div>
@@ -1396,7 +1828,8 @@ export const StudioWorkspace: React.FC<Props> = ({
                   onClick={() => setInspectorTab("storyboard")}
                 >
                   <FileText size={13} style={{ marginRight: 5, verticalAlign: -2 }} />
-                  分镜脚本{hasStoryboard ? ` (${activeStoryboard!.scenes.length} ${isNative ? "镜" : "幕"})` : ""}
+                  {isEditing ? "剪辑增强方案" : "分镜脚本"}
+                  {hasStoryboard ? ` (${activeStoryboard!.scenes.length} ${isNative ? "镜" : isEditing ? "段" : "幕"})` : ""}
                 </button>
                 <button
                   className={`tab-btn ${inspectorTab === "code" ? "active" : ""}`}
@@ -1407,7 +1840,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ) : (
                     <Code2 size={13} style={{ marginRight: 5, verticalAlign: -2 }} />
                   )}
-                  {isNative ? "生成清单" : isOrchestration ? "Blender 脚本" : "生成代码"}
+                  {isNative ? "生成清单" : isOrchestration ? "Blender 脚本" : isEditing ? "剪辑与体检日志" : "生成代码"}
                 </button>
                 <button
                   className={`tab-btn ${inspectorTab === "qc" ? "active" : ""}`}
@@ -1498,13 +1931,77 @@ export const StudioWorkspace: React.FC<Props> = ({
                         {approving
                           ? "派发中..."
                           : selectedArtifact
-                          ? "按当前脚本重新生成视频"
+                          ? isEditing
+                            ? "按当前方案重新增强视频"
+                            : "按当前脚本重新生成视频"
                           : isOrchestration
                           ? "审批 3D 蓝图并启动 Blender 制片"
+                          : isEditing
+                          ? "审批方案并执行视频增强"
                           : "审批脚本并生成视频"}
                       </button>
                     </div>
                   </div>
+
+                  {isEditing && activeStoryboard?.source_info && (
+                    <div className="scene-card" style={{ background: "var(--surface-2)" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+                        <span className="badge badge-accent">原片技术体检</span>
+                        {activeStoryboard.source_info.plugin_id && (
+                          <span className="badge">来源: {activeStoryboard.source_info.plugin_id}</span>
+                        )}
+                        {activeStoryboard.source_info.width && (
+                          <span className="badge">
+                            {activeStoryboard.source_info.width}×{activeStoryboard.source_info.height} ·{" "}
+                            {activeStoryboard.source_info.fps || 30}fps
+                          </span>
+                        )}
+                        {activeStoryboard.source_info.duration_sec !== undefined && (
+                          <span className="badge">{activeStoryboard.source_info.duration_sec.toFixed(1)}s</span>
+                        )}
+                        {activeStoryboard.source_info.loudness_lufs !== null &&
+                          activeStoryboard.source_info.loudness_lufs !== undefined && (
+                            <span className="badge">{activeStoryboard.source_info.loudness_lufs} LUFS</span>
+                          )}
+                      </div>
+                      {activeStoryboard.source_info.filename && (
+                        <div className="scene-visual-note">
+                          <strong>源文件：</strong>
+                          {activeStoryboard.source_info.filename}
+                          {activeStoryboard.source_info.file_size_mb ? ` (${activeStoryboard.source_info.file_size_mb} MB)` : ""}
+                        </div>
+                      )}
+                      {activeStoryboard.source_info.diagnostics && activeStoryboard.source_info.diagnostics.length > 0 && (
+                        <div className="scene-visual-note">
+                          <strong>诊断建议：</strong>
+                          {activeStoryboard.source_info.diagnostics.join("；")}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isEditing && activeStoryboard?.enhancement_plan && (
+                    <div className="scene-card" style={{ background: "var(--surface-2)" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 6 }}>
+                        <span className="badge badge-accent">本地增强方案</span>
+                        {activeStoryboard.enhancement_plan.target_aspect_ratio && (
+                          <span className="badge">画幅 {activeStoryboard.enhancement_plan.target_aspect_ratio}</span>
+                        )}
+                        {activeStoryboard.enhancement_plan.color_grade_preset && (
+                          <span className="badge">调色 {activeStoryboard.enhancement_plan.color_grade_preset}</span>
+                        )}
+                        {activeStoryboard.enhancement_plan.audio_mode && (
+                          <span className="badge">音频 {activeStoryboard.enhancement_plan.audio_mode}</span>
+                        )}
+                        {activeStoryboard.enhancement_plan.subtitle_style && (
+                          <span className="badge">字幕 {activeStoryboard.enhancement_plan.subtitle_style}</span>
+                        )}
+                      </div>
+                      {activeStoryboard.enhancement_plan.notes && (
+                        <div className="scene-visual-note">{activeStoryboard.enhancement_plan.notes}</div>
+                      )}
+                    </div>
+                  )}
 
                   {isOrchestration && activeStoryboard?.world_bible && (
                     <div
@@ -1594,13 +2091,22 @@ export const StudioWorkspace: React.FC<Props> = ({
                         }}
                       >
                         <span className="badge badge-accent">
-                          {isNative ? `镜头 ${idx + 1}` : `第 ${idx + 1} 幕`}
+                          {isNative ? `镜头 ${idx + 1}` : isEditing ? `片段 ${idx + 1}` : `第 ${idx + 1} 幕`}
                         </span>
                         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                           {isNative ? (
                             <>
                               <span className="badge">{sc.duration_sec || 5}s</span>
                               <span className="badge">{sc.mode || "text_to_video"}</span>
+                            </>
+                          ) : isEditing ? (
+                            <>
+                              <span className="badge">
+                                {Number(sc.start_sec ?? 0).toFixed(1)}s – {Number(sc.end_sec ?? 0).toFixed(1)}s
+                              </span>
+                              {Number(sc.speed || 1) !== 1 && (
+                                <span className="badge">{Number(sc.speed).toFixed(2)}x</span>
+                              )}
                             </>
                           ) : (
                             Boolean(sc.voice) && <span className="badge">{String(sc.voice)}</span>
@@ -1684,6 +2190,70 @@ export const StudioWorkspace: React.FC<Props> = ({
                                 rows={2}
                                 value={sc.narration || ""}
                                 onChange={(e) => updateDraftScene(idx, "narration", e.target.value)}
+                              />
+                            </label>
+                          </div>
+                        ) : isEditing ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 88px 88px 80px", gap: 8 }}>
+                              <label className="form-label">
+                                片段标题
+                                <input
+                                  className="input"
+                                  value={sc.title || ""}
+                                  onChange={(e) => updateDraftScene(idx, "title", e.target.value)}
+                                />
+                              </label>
+                              <label className="form-label">
+                                起始(秒)
+                                <input
+                                  className="input"
+                                  type="number"
+                                  step={0.1}
+                                  min={0}
+                                  value={Number(sc.start_sec ?? 0)}
+                                  onChange={(e) => updateDraftScene(idx, "start_sec", Math.max(0, Number(e.target.value) || 0))}
+                                />
+                              </label>
+                              <label className="form-label">
+                                结束(秒)
+                                <input
+                                  className="input"
+                                  type="number"
+                                  step={0.1}
+                                  min={0.1}
+                                  value={Number(sc.end_sec ?? 5)}
+                                  onChange={(e) => updateDraftScene(idx, "end_sec", Math.max(0.1, Number(e.target.value) || 0.1))}
+                                />
+                              </label>
+                              <label className="form-label">
+                                倍速
+                                <input
+                                  className="input"
+                                  type="number"
+                                  step={0.05}
+                                  min={0.5}
+                                  max={2.5}
+                                  value={Number(sc.speed ?? 1.0)}
+                                  onChange={(e) => updateDraftScene(idx, "speed", Math.max(0.5, Math.min(2.5, Number(e.target.value) || 1.0)))}
+                                />
+                              </label>
+                            </div>
+                            <label className="form-label">
+                              字幕文案 / 重配解说词
+                              <textarea
+                                className="textarea"
+                                rows={2}
+                                value={sc.narration || ""}
+                                onChange={(e) => updateDraftScene(idx, "narration", e.target.value)}
+                              />
+                            </label>
+                            <label className="form-label">
+                              画面处理说明
+                              <input
+                                className="input"
+                                value={String(sc.visual_plan || "")}
+                                onChange={(e) => updateDraftScene(idx, "visual_plan", e.target.value)}
                               />
                             </label>
                           </div>

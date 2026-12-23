@@ -43,6 +43,8 @@ class RunEventMessage(BaseModel):
         "concept",
         "mcp",
         "blender",
+        "download",
+        "edit",
         "render",
         "qc",
         "upload",

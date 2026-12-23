@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Brain, Cpu, KeyRound, Plus, Trash2, X } from "lucide-react";
+import { Brain, Cpu, Download, KeyRound, Plus, Trash2, X } from "lucide-react";
 import {
   api,
   type ComputeNode,
   type DirectApiPreset,
+  type DownloaderConfig,
   type EvolutionRule,
   type VideoApiConfig,
 } from "../api";
@@ -13,6 +14,7 @@ interface Props {
   rules: EvolutionRule[];
   directApiPresets: DirectApiPreset[];
   videoApiConfig?: VideoApiConfig;
+  downloaderConfig?: DownloaderConfig;
   onClose: () => void;
   onRulesChanged: () => void;
   onVideoApiChanged: () => void;
@@ -23,6 +25,7 @@ export const NodeStatusDrawer: React.FC<Props> = ({
   rules,
   directApiPresets,
   videoApiConfig,
+  downloaderConfig,
   onClose,
   onRulesChanged,
   onVideoApiChanged,
@@ -42,6 +45,12 @@ export const NodeStatusDrawer: React.FC<Props> = ({
   const [apiSaving, setApiSaving] = useState(false);
   const [apiFeedback, setApiFeedback] = useState("");
 
+  // Optional Downloader Cookie / User-Agent settings (write-only cookie)
+  const [dlCookieInput, setDlCookieInput] = useState("");
+  const [dlUserAgent, setDlUserAgent] = useState(downloaderConfig?.user_agent || "");
+  const [dlSaving, setDlSaving] = useState(false);
+  const [dlFeedback, setDlFeedback] = useState("");
+
   useEffect(() => {
     if (videoApiConfig) {
       setApiPreset(videoApiConfig.preset || "token_plan_cn");
@@ -49,6 +58,44 @@ export const NodeStatusDrawer: React.FC<Props> = ({
       setModelOverride(videoApiConfig.default_model_override || "");
     }
   }, [videoApiConfig]);
+
+  useEffect(() => {
+    if (downloaderConfig) {
+      setDlUserAgent(downloaderConfig.user_agent || "");
+    }
+  }, [downloaderConfig]);
+
+  const handleSaveDownloaderSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDlSaving(true);
+    setDlFeedback("");
+    try {
+      await api.updateDownloaderSettings({
+        cookie: dlCookieInput.trim() || undefined,
+        user_agent: dlUserAgent.trim(),
+      });
+      setDlCookieInput("");
+      setDlFeedback("下载器请求头配置已安全保存");
+      onVideoApiChanged();
+    } catch (err) {
+      setDlFeedback(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setDlSaving(false);
+    }
+  };
+
+  const handleClearDownloaderCookie = async () => {
+    setDlSaving(true);
+    setDlFeedback("");
+    try {
+      await api.updateDownloaderSettings({ clear_cookie: true, user_agent: dlUserAgent.trim() });
+      setDlCookieInput("");
+      setDlFeedback("已清除保存的 Cookie");
+      onVideoApiChanged();
+    } finally {
+      setDlSaving(false);
+    }
+  };
 
   const handlePresetChange = (nextPreset: string) => {
     setApiPreset(nextPreset);
@@ -193,6 +240,24 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                         {" / "}
                         {c.mcp_server_ready ? "Blender MCP 就绪" : "MCP 未就绪"}
                       </div>
+                      <div>
+                        视频下载与后期：
+                        {c.ghost_downloader_available
+                          ? `Ghost-Downloader-3 就绪 (${c.ghost_downloader_version || "ghd"})`
+                          : "Ghost-Downloader-3 未就绪"}
+                        {" · "}
+                        {c.whisper_available ? "mlx-whisper 就绪" : "whisper 未安装"}
+                        {" · "}
+                        {c.video_edit_mcp_ready ? "Video Edit MCP 就绪" : "编辑 MCP 未就绪"}
+                      </div>
+                      {c.downloader_plugins && c.downloader_plugins.length > 0 && (
+                        <div>
+                          下载插件：
+                          {c.downloader_plugins
+                            .map((dp) => `${dp.id}(${dp.available ? "可用" : "离线"})`)
+                            .join(" / ")}
+                        </div>
+                      )}
                       <div>本地 Qwen3-TTS：{c.tts_available ? `就绪 (${c.tts_model || "MLX"})` : "未就绪"}</div>
                       <div>Remotion / FFmpeg：{c.remotion_ready ? "模板预热完成" : "未预热"} / {c.ffmpeg_available ? "FFmpeg 就绪" : "缺失"}</div>
                     </div>
@@ -294,6 +359,78 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                     onClick={() => void handleClearVideoApiKey()}
                   >
                     清除 Key
+                  </button>
+                )}
+              </div>
+            </form>
+          </section>
+
+          <section>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Download size={15} color="var(--accent)" />
+                <h3 style={{ margin: 0, fontSize: 13.5 }}>下载器 Cookie / 请求头（可选）</h3>
+              </div>
+              <span className={`badge ${downloaderConfig?.cookie_configured ? "badge-active" : ""}`}>
+                {downloaderConfig?.cookie_configured
+                  ? `已配置 ${downloaderConfig.masked_cookie}`
+                  : "未配置（公开链接无需填写）"}
+              </span>
+            </div>
+            <form
+              onSubmit={handleSaveDownloaderSettings}
+              style={{
+                padding: 12,
+                borderRadius: 10,
+                border: "1px solid var(--border)",
+                background: "var(--surface-2)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+              }}
+            >
+              <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.5 }}>
+                仅当通过 Ghost-Downloader-3 / yt-dlp 下载需要登录态的高清视频（如 B 站大会员画质）时选填；仅在任务派发时以密文头注入，永不明文回显。
+              </div>
+              <label className="form-label" style={{ fontSize: 12 }}>
+                Cookie（留空则保留现有值）
+                <input
+                  className="input"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={
+                    downloaderConfig?.cookie_configured
+                      ? `已保存 ${downloaderConfig.masked_cookie}，输入新值可覆盖`
+                      : "可选：粘贴 SESSDATA=... 等 Cookie 字符串"
+                  }
+                  value={dlCookieInput}
+                  onChange={(e) => setDlCookieInput(e.target.value)}
+                />
+              </label>
+              <label className="form-label" style={{ fontSize: 12 }}>
+                自定义 User-Agent（可选）
+                <input
+                  className="input"
+                  placeholder="留空则使用默认请求头"
+                  value={dlUserAgent}
+                  onChange={(e) => setDlUserAgent(e.target.value)}
+                />
+              </label>
+              {dlFeedback && (
+                <div style={{ fontSize: 11.5, color: "var(--accent)", fontWeight: 500 }}>{dlFeedback}</div>
+              )}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="submit" className="btn btn-primary" disabled={dlSaving} style={{ flex: 1 }}>
+                  {dlSaving ? "保存中..." : "保存下载器请求头"}
+                </button>
+                {downloaderConfig?.cookie_configured && (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={dlSaving}
+                    onClick={() => void handleClearDownloaderCookie()}
+                  >
+                    清除 Cookie
                   </button>
                 )}
               </div>

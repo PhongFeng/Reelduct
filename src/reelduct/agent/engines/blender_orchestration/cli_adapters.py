@@ -214,11 +214,17 @@ def _summarize_codex_orchestration_event(ev: dict[str, Any]) -> tuple[str | None
                 return "codex", "codex", "导演阶段汇报", text[:650]
         elif itype == "mcp_tool_call":
             tool = str(item.get("tool") or item.get("name") or "mcp_tool")
-            server = str(item.get("server") or "reelduct_blender")
+            server = str(item.get("server") or "reelduct_mcp")
             status = str(item.get("status") or "")
-            stage = "modeling"
-            if "narration" in tool:
+            stage = "editing" if "video_edit" in server else "modeling"
+            if "narration" in tool or "dub" in tool:
                 stage = "tts"
+            elif "download" in tool:
+                stage = "downloading"
+            elif "transcribe" in tool or "storyboard_sheet" in tool or "workspace_state" in tool:
+                stage = "analyzing"
+            elif "compare_before_after" in tool or "finalize" in tool:
+                stage = "qc"
             elif "concept" in tool:
                 stage = "concept"
             elif "contact_sheet" in tool or "rig" in tool:
@@ -275,6 +281,8 @@ async def run_orchestrator_cli(
     agy_conversation_id: str | None = None,
     qoder_session_id: str | None = None,
     timeout_sec: int = 1800,
+    images: list[Path] | None = None,
+    role_label: str = "3D 总导演",
 ) -> OrchestratorCliResult:
     """Invoke the selected Director Agent CLI with isolated MCP server injection."""
     backend = (cli_backend or "codex").strip() or "codex"
@@ -295,6 +303,8 @@ async def run_orchestrator_cli(
             reasoning_effort=reasoning_effort,
             thread_id=codex_thread_id,
             timeout_sec=timeout_sec,
+            images=images,
+            role_label=role_label,
         )
     if backend == "antigravity":
         return await _run_agy_orchestrator(
@@ -309,6 +319,7 @@ async def run_orchestrator_cli(
             reasoning_effort=reasoning_effort,
             conversation_id=agy_conversation_id,
             timeout_sec=timeout_sec,
+            role_label=role_label,
         )
     if backend == "qoder":
         return await _run_qoder_orchestrator(
@@ -322,6 +333,7 @@ async def run_orchestrator_cli(
             model=model,
             session_id=qoder_session_id,
             timeout_sec=timeout_sec,
+            role_label=role_label,
         )
 
     # Custom registered CLI from ~/Reelduct/orchestrator_clis.json
@@ -355,12 +367,17 @@ async def _run_codex_orchestrator(
     reasoning_effort: str,
     thread_id: str | None,
     timeout_sec: int,
+    images: list[Path] | None = None,
+    role_label: str = "3D 总导演",
 ) -> OrchestratorCliResult:
     flags: list[str] = []
     if model.strip():
         flags.extend(["-m", model.strip()])
     if reasoning_effort.strip():
         flags.extend(["--effort", reasoning_effort.strip()])
+    for img in images or []:
+        if Path(img).is_file():
+            flags.extend(["-i", str(Path(img).resolve())])
     flags.extend(build_codex_mcp_flags(mcp_spec))
 
     if thread_id:
@@ -390,11 +407,12 @@ async def _run_codex_orchestrator(
         ]
 
     model_label = model.strip() or "default"
+    mcp_note = f" · 已挂载 {mcp_spec.name} MCP" if mcp_spec else " · 蓝图策划模式"
     await emit(
         "codex",
         "status",
-        f"启动 Codex 3D 总导演 ({model_label})",
-        f"工作区: {workspace.name}" + (" · 已挂载 Blender 5.3 MCP" if mcp_spec else " · 蓝图策划模式"),
+        f"启动 Codex {role_label} ({model_label})",
+        f"工作区: {workspace.name}{mcp_note}",
         0.10,
         {"cli_backend": "codex", "model": model_label},
     )
@@ -489,6 +507,7 @@ async def _run_agy_orchestrator(
     reasoning_effort: str,
     conversation_id: str | None,
     timeout_sec: int,
+    role_label: str = "3D 导演",
 ) -> OrchestratorCliResult:
     cmd = [
         agy_bin,
@@ -512,8 +531,8 @@ async def _run_agy_orchestrator(
     await emit(
         "codex",
         "status",
-        f"启动 Antigravity 3D 导演 ({model.strip() or 'default'})",
-        f"工作区: {workspace.name}" + (" · 已挂载 Blender 5.3 MCP" if mcp_spec else " · 蓝图策划模式"),
+        f"启动 Antigravity {role_label} ({model.strip() or 'default'})",
+        f"工作区: {workspace.name}" + (f" · 已挂载 {mcp_spec.name} MCP" if mcp_spec else " · 蓝图策划模式"),
         0.10,
         {"cli_backend": "antigravity", "model": model.strip() or "default"},
     )
@@ -616,6 +635,7 @@ async def _run_qoder_orchestrator(
     model: str,
     session_id: str | None,
     timeout_sec: int,
+    role_label: str = "3D 导演",
 ) -> OrchestratorCliResult:
     cmd = [
         qoder_bin,
@@ -639,8 +659,8 @@ async def _run_qoder_orchestrator(
     await emit(
         "codex",
         "status",
-        f"启动 Qoder CN 3D 导演 ({model.strip() or 'Qwen4-Max'})",
-        f"工作区: {workspace.name}" + (" · 已挂载 Blender 5.3 MCP" if mcp_spec else " · 蓝图策划模式"),
+        f"启动 Qoder CN {role_label} ({model.strip() or 'Qwen4-Max'})",
+        f"工作区: {workspace.name}" + (f" · 已挂载 {mcp_spec.name} MCP" if mcp_spec else " · 蓝图策划模式"),
         0.10,
         {"cli_backend": "qoder", "model": model.strip() or "Qwen4-Max"},
     )

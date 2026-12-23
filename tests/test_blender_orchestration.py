@@ -56,7 +56,7 @@ def test_agent_orchestration_paradigm_active() -> None:
     assert spec.status == "active"
     assert spec.index == 3
     active_codes = [p.code for p in PARADIGMS if p.status == "active"]
-    assert active_codes == ["programmatic_code", "native_multimodal", "agent_orchestration"]
+    assert active_codes == ["programmatic_code", "native_multimodal", "agent_orchestration", "video_editing"]
 
 
 def test_cli_adapters_mcp_config_generation(tmp_path: Path) -> None:

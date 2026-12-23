@@ -5,7 +5,7 @@ import asyncio
 import json
 from typing import Any, AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -78,6 +78,12 @@ class UpdateVideoApiSettingsRequest(BaseModel):
     default_model_override: str = Field(default="", max_length=100)
 
 
+class UpdateDownloaderSettingsRequest(BaseModel):
+    cookie: str | None = Field(default=None, max_length=4000)
+    clear_cookie: bool = False
+    user_agent: str = Field(default="", max_length=400)
+
+
 def _check_direct_api_ready(db: Any, paradigm: str, opts: GenerationOptions, mode: str) -> None:
     if mode != "render":
         return
@@ -136,6 +142,7 @@ async def studio_bootstrap(request: Request, _: str = Depends(require_operator_d
         "native_video_models": [m.model_dump() for m in NATIVE_VIDEO_MODELS],
         "direct_api_presets": [p.model_dump() for p in DIRECT_API_PRESETS],
         "video_api_config": db.get_video_api_public_status(),
+        "downloader_config": db.get_downloader_public_status(),
         "nodes": db.list_nodes(),
         "projects": projects,
         "evolution_rules": db.list_evolution_rules(),
@@ -171,6 +178,47 @@ async def update_video_api_settings(
     return {"video_api_config": db.get_video_api_public_status()}
 
 
+@router.get("/settings/downloader")
+async def get_downloader_settings(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
+    return {"downloader_config": request.app.state.db.get_downloader_public_status()}
+
+
+@router.put("/settings/downloader")
+async def update_downloader_settings(
+    body: UpdateDownloaderSettingsRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    existing = db.get_provider_setting("downloader_settings")
+    new_cfg: dict[str, Any] = {
+        "cookie": str(existing.get("cookie") or ""),
+        "user_agent": body.user_agent.strip(),
+    }
+    if body.clear_cookie:
+        new_cfg["cookie"] = ""
+    elif body.cookie is not None and body.cookie.strip():
+        new_cfg["cookie"] = body.cookie.strip()
+    db.set_provider_setting("downloader_settings", new_cfg)
+    return {"downloader_config": db.get_downloader_public_status()}
+
+
+@router.post("/uploads/video")
+async def upload_source_video(
+    request: Request,
+    file: UploadFile = File(...),
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    storage = request.app.state.storage
+    try:
+        info = await storage.save_source_upload(file)
+    except ValueError as exc:
+        msg = str(exc)
+        status = 413 if "超过大小限制" in msg else 400
+        raise HTTPException(status_code=status, detail=msg) from exc
+    return info
+
+
 @router.get("/nodes")
 async def list_nodes(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
     return {"nodes": request.app.state.db.list_nodes()}
@@ -201,6 +249,12 @@ async def create_project(
     opts = body.options
     if body.paradigm == "native_multimodal":
         opts = opts.model_copy(update={"cli_backend": "qoder"})
+    if body.paradigm == "video_editing":
+        if not opts.source_url.strip() and not opts.source_upload_id.strip():
+            raise HTTPException(status_code=400, detail="请提供源视频链接（URL）或先上传本地视频文件")
+        if opts.source_upload_id.strip():
+            if not request.app.state.storage.resolve_source_upload(opts.source_upload_id.strip()):
+                raise HTTPException(status_code=400, detail="上传的源视频文件不存在或已过期，请重新上传")
     _check_direct_api_ready(db, body.paradigm, opts, body.mode)
     title = _derive_title(body.title, body.prompt)
     project = db.create_project(
@@ -224,6 +278,17 @@ async def create_project(
         blender_quality=opts.blender_quality,
         enable_subtitles=opts.enable_subtitles,
         fps=opts.fps,
+        source_url=opts.source_url,
+        source_upload_id=opts.source_upload_id,
+        source_filename=opts.source_filename,
+        downloader_plugin=opts.downloader_plugin,
+        edit_goal_preset=opts.edit_goal_preset,
+        color_grade_preset=opts.color_grade_preset,
+        enable_denoise=opts.enable_denoise,
+        enable_stabilize=opts.enable_stabilize,
+        auto_remove_silence=opts.auto_remove_silence,
+        edit_audio_mode=opts.edit_audio_mode,
+        subtitle_style=opts.subtitle_style,
     )
     run = db.create_run(
         project_id=project["id"],
@@ -363,7 +428,28 @@ async def approve_script_and_render(
         blender_render_engine=project.get("blender_render_engine") or "CYCLES",
         blender_quality=project.get("blender_quality") or "standard",
         enable_subtitles=project.get("enable_subtitles", True),
+        source_url=project.get("source_url") or "",
+        source_upload_id=project.get("source_upload_id") or "",
+        source_filename=project.get("source_filename") or "",
+        downloader_plugin=project.get("downloader_plugin") or "auto",
+        edit_goal_preset=project.get("edit_goal_preset") or "auto_enhance",
+        color_grade_preset=project.get("color_grade_preset") or "natural_clean",
+        enable_denoise=project.get("enable_denoise", False),
+        enable_stabilize=project.get("enable_stabilize", False),
+        auto_remove_silence=project.get("auto_remove_silence", False),
+        edit_audio_mode=project.get("edit_audio_mode") or "enhance_original",
+        subtitle_style=project.get("subtitle_style") or "clean_zh",
     )
+    if project["paradigm"] == "video_editing":
+        if not opts.source_url and project.get("source_url"):
+            opts = opts.model_copy(update={"source_url": project["source_url"]})
+        if not opts.source_upload_id and project.get("source_upload_id"):
+            opts = opts.model_copy(
+                update={
+                    "source_upload_id": project["source_upload_id"],
+                    "source_filename": project.get("source_filename") or "",
+                }
+            )
     if project["paradigm"] == "native_multimodal":
         opts = opts.model_copy(update={"cli_backend": "qoder"})
         if opts.video_provider == "direct_api" and not opts.direct_api_model_override:
@@ -393,6 +479,17 @@ async def approve_script_and_render(
         blender_quality=opts.blender_quality,
         enable_subtitles=opts.enable_subtitles,
         fps=opts.fps,
+        source_url=opts.source_url,
+        source_upload_id=opts.source_upload_id,
+        source_filename=opts.source_filename,
+        downloader_plugin=opts.downloader_plugin,
+        edit_goal_preset=opts.edit_goal_preset,
+        color_grade_preset=opts.color_grade_preset,
+        enable_denoise=opts.enable_denoise,
+        enable_stabilize=opts.enable_stabilize,
+        auto_remove_silence=opts.auto_remove_silence,
+        edit_audio_mode=opts.edit_audio_mode,
+        subtitle_style=opts.subtitle_style,
     )
     prompt_text = body.note.strip() or (
         "已审批多模态分镜脚本，请按已锁定分镜调用视频生成模型渲染并封装高清成片。"
@@ -400,7 +497,11 @@ async def approve_script_and_render(
         else (
             "已审批 3D 制片蓝图，请按已锁定蓝图执行概念定妆、Blender 5.3 建模与骨骼动画、视觉自检并渲染封装高清成片。"
             if project["paradigm"] == "agent_orchestration"
-            else "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+            else (
+                "已审批视频编辑与增强方案，请按已锁定方案调用本地后期 MCP 工具完成精剪、调色、字幕、Before/After 视觉自检并封装高清成片。"
+                if project["paradigm"] == "video_editing"
+                else "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+            )
         )
     )
     run = db.create_run(
@@ -473,7 +574,28 @@ async def send_followup(
         blender_render_engine=project.get("blender_render_engine") or "CYCLES",
         blender_quality=project.get("blender_quality") or "standard",
         enable_subtitles=project.get("enable_subtitles", True),
+        source_url=project.get("source_url") or "",
+        source_upload_id=project.get("source_upload_id") or "",
+        source_filename=project.get("source_filename") or "",
+        downloader_plugin=project.get("downloader_plugin") or "auto",
+        edit_goal_preset=project.get("edit_goal_preset") or "auto_enhance",
+        color_grade_preset=project.get("color_grade_preset") or "natural_clean",
+        enable_denoise=project.get("enable_denoise", False),
+        enable_stabilize=project.get("enable_stabilize", False),
+        auto_remove_silence=project.get("auto_remove_silence", False),
+        edit_audio_mode=project.get("edit_audio_mode") or "enhance_original",
+        subtitle_style=project.get("subtitle_style") or "clean_zh",
     )
+    if project["paradigm"] == "video_editing":
+        if not opts.source_url and project.get("source_url"):
+            opts = opts.model_copy(update={"source_url": project["source_url"]})
+        if not opts.source_upload_id and project.get("source_upload_id"):
+            opts = opts.model_copy(
+                update={
+                    "source_upload_id": project["source_upload_id"],
+                    "source_filename": project.get("source_filename") or "",
+                }
+            )
     if project["paradigm"] == "native_multimodal":
         opts = opts.model_copy(update={"cli_backend": "qoder"})
     has_artifacts = len(db.list_artifacts(project_id)) > 0
@@ -499,6 +621,17 @@ async def send_followup(
         blender_quality=opts.blender_quality,
         enable_subtitles=opts.enable_subtitles,
         fps=opts.fps,
+        source_url=opts.source_url,
+        source_upload_id=opts.source_upload_id,
+        source_filename=opts.source_filename,
+        downloader_plugin=opts.downloader_plugin,
+        edit_goal_preset=opts.edit_goal_preset,
+        color_grade_preset=opts.color_grade_preset,
+        enable_denoise=opts.enable_denoise,
+        enable_stabilize=opts.enable_stabilize,
+        auto_remove_silence=opts.auto_remove_silence,
+        edit_audio_mode=opts.edit_audio_mode,
+        subtitle_style=opts.subtitle_style,
     )
     run = db.create_run(
         project_id=project_id,

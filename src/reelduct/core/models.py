@@ -18,16 +18,23 @@ ConceptImageSource = Literal["auto", "codex_native", "token_plan", "skip"]
 ImageModel = Literal["qwen-image-3.0-pro", "wan2.7-image-pro"]
 BlenderRenderEngine = Literal["CYCLES", "EEVEE"]
 BlenderQuality = Literal["preview", "standard", "cinema"]
+EditGoalPreset = Literal["auto_enhance", "social_reframe", "highlight_cut", "dub_and_subtitle", "clean_watermark"]
+ColorGradePreset = Literal["none", "natural_clean", "warm_cinema", "cool_tech", "vivid_commercial"]
+EditAudioMode = Literal["enhance_original", "keep_original", "dub_replace", "voiceover_duck"]
+SubtitleStyle = Literal["none", "clean_zh", "viral_bold", "bilingual"]
 RunMode = Literal["script", "render"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 RunStage = Literal[
     "queued",
     "preparing",
+    "downloading",
+    "analyzing",
     "scripting",
     "concept",
     "modeling",
     "rigging",
     "animation",
+    "editing",
     "codex",
     "tts",
     "rendering",
@@ -171,6 +178,16 @@ class CliBackendInfo(BaseModel):
     hint: str = ""
 
 
+class DownloaderPluginInfo(BaseModel):
+    id: str
+    label: str
+    available: bool = False
+    version: str = ""
+    supported_hint: str = ""
+    protocols: list[str] = Field(default_factory=list)
+    hint: str = ""
+
+
 class GenerationOptions(BaseModel):
     aspect_ratio: AspectRatio = "16:9"
     fps: int = 30
@@ -195,6 +212,18 @@ class GenerationOptions(BaseModel):
     blender_render_engine: BlenderRenderEngine = "CYCLES"
     blender_quality: BlenderQuality = "standard"
     enable_subtitles: bool = True
+    # Video editing & enhancement options
+    source_url: str = ""
+    source_upload_id: str = ""
+    source_filename: str = ""
+    downloader_plugin: str = "auto"
+    edit_goal_preset: EditGoalPreset = "auto_enhance"
+    color_grade_preset: ColorGradePreset = "natural_clean"
+    enable_denoise: bool = False
+    enable_stabilize: bool = False
+    auto_remove_silence: bool = False
+    edit_audio_mode: EditAudioMode = "enhance_original"
+    subtitle_style: SubtitleStyle = "clean_zh"
 
 
 class NodeCapabilities(BaseModel):
@@ -223,6 +252,11 @@ class NodeCapabilities(BaseModel):
     blender_metal_ready: bool = False
     mcp_server_ready: bool = False
     asset3d_provider_configured: bool = False
+    ghost_downloader_available: bool = False
+    ghost_downloader_version: str = ""
+    whisper_available: bool = False
+    video_edit_mcp_ready: bool = False
+    downloader_plugins: list[DownloaderPluginInfo] = Field(default_factory=list)
     tts_available: bool = False
     tts_model: str = ""
     remotion_ready: bool = False

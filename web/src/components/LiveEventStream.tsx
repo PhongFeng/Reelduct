@@ -11,7 +11,10 @@ interface Props {
 const STAGE_LABEL: Record<string, string> = {
   queued: "排队中",
   preparing: "准备工作区",
+  downloading: "下载源视频",
+  analyzing: "原片体检与多模态分析",
   scripting: "脚本 / 蓝图策划",
+  editing: "本地视频编辑与增强",
   concept: "概念参考图定妆",
   modeling: "3D 场景与角色建模",
   rigging: "骨骼绑定",

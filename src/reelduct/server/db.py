@@ -202,6 +202,17 @@ class Database:
             ("projects", "blender_quality", "TEXT NOT NULL DEFAULT 'standard'"),
             ("projects", "enable_subtitles", "INTEGER NOT NULL DEFAULT 1"),
             ("projects", "fps", "INTEGER NOT NULL DEFAULT 30"),
+            ("projects", "source_url", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "source_upload_id", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "source_filename", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "downloader_plugin", "TEXT NOT NULL DEFAULT 'auto'"),
+            ("projects", "edit_goal_preset", "TEXT NOT NULL DEFAULT 'auto_enhance'"),
+            ("projects", "color_grade_preset", "TEXT NOT NULL DEFAULT 'natural_clean'"),
+            ("projects", "enable_denoise", "INTEGER NOT NULL DEFAULT 0"),
+            ("projects", "enable_stabilize", "INTEGER NOT NULL DEFAULT 0"),
+            ("projects", "auto_remove_silence", "INTEGER NOT NULL DEFAULT 0"),
+            ("projects", "edit_audio_mode", "TEXT NOT NULL DEFAULT 'enhance_original'"),
+            ("projects", "subtitle_style", "TEXT NOT NULL DEFAULT 'clean_zh'"),
             ("projects", "draft_storyboard_json", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "script_approved", "INTEGER NOT NULL DEFAULT 0"),
             ("projects", "public_summary", "TEXT NOT NULL DEFAULT ''"),
@@ -307,6 +318,17 @@ class Database:
         blender_quality: str = "standard",
         enable_subtitles: bool = True,
         fps: int = 30,
+        source_url: str = "",
+        source_upload_id: str = "",
+        source_filename: str = "",
+        downloader_plugin: str = "auto",
+        edit_goal_preset: str = "auto_enhance",
+        color_grade_preset: str = "natural_clean",
+        enable_denoise: bool = False,
+        enable_stabilize: bool = False,
+        auto_remove_silence: bool = False,
+        edit_audio_mode: str = "enhance_original",
+        subtitle_style: str = "clean_zh",
     ) -> dict[str, Any]:
         pid = new_id("prj")
         now = utc_now()
@@ -318,8 +340,10 @@ class Database:
                  cli_backend, model, reasoning_effort,
                  video_provider, video_model, video_resolution, native_audio_mode,
                  blender_style, concept_image_source, image_model, blender_render_engine, blender_quality, enable_subtitles, fps,
+                 source_url, source_upload_id, source_filename, downloader_plugin,
+                 edit_goal_preset, color_grade_preset, enable_denoise, enable_stabilize, auto_remove_silence, edit_audio_mode, subtitle_style,
                  status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
                 """,
                 (
                     pid,
@@ -343,6 +367,17 @@ class Database:
                     blender_quality,
                     1 if enable_subtitles else 0,
                     int(fps or 30),
+                    source_url,
+                    source_upload_id,
+                    source_filename,
+                    downloader_plugin,
+                    edit_goal_preset,
+                    color_grade_preset,
+                    1 if enable_denoise else 0,
+                    1 if enable_stabilize else 0,
+                    1 if auto_remove_silence else 0,
+                    edit_audio_mode,
+                    subtitle_style,
                     now,
                     now,
                 ),
@@ -415,6 +450,17 @@ class Database:
             "blender_quality",
             "enable_subtitles",
             "fps",
+            "source_url",
+            "source_upload_id",
+            "source_filename",
+            "downloader_plugin",
+            "edit_goal_preset",
+            "color_grade_preset",
+            "enable_denoise",
+            "enable_stabilize",
+            "auto_remove_silence",
+            "edit_audio_mode",
+            "subtitle_style",
             "draft_storyboard_json",
             "script_approved",
             "public_summary",
@@ -438,6 +484,9 @@ class Database:
             updates["script_approved"] = 1 if updates["script_approved"] else 0
         if "enable_subtitles" in updates:
             updates["enable_subtitles"] = 1 if updates["enable_subtitles"] else 0
+        for bcol in ("enable_denoise", "enable_stabilize", "auto_remove_silence"):
+            if bcol in updates:
+                updates[bcol] = 1 if updates[bcol] else 0
         updates["updated_at"] = utc_now()
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [project_id]
@@ -487,6 +536,17 @@ class Database:
             "blender_quality": (row["blender_quality"] if "blender_quality" in keys else "") or "standard",
             "enable_subtitles": bool(row["enable_subtitles"]) if "enable_subtitles" in keys else True,
             "fps": int(row["fps"]) if ("fps" in keys and row["fps"]) else (24 if row["paradigm"] == "agent_orchestration" else 30),
+            "source_url": (row["source_url"] if "source_url" in keys else "") or "",
+            "source_upload_id": (row["source_upload_id"] if "source_upload_id" in keys else "") or "",
+            "source_filename": (row["source_filename"] if "source_filename" in keys else "") or "",
+            "downloader_plugin": (row["downloader_plugin"] if "downloader_plugin" in keys else "") or "auto",
+            "edit_goal_preset": (row["edit_goal_preset"] if "edit_goal_preset" in keys else "") or "auto_enhance",
+            "color_grade_preset": (row["color_grade_preset"] if "color_grade_preset" in keys else "") or "natural_clean",
+            "enable_denoise": bool(row["enable_denoise"]) if "enable_denoise" in keys else False,
+            "enable_stabilize": bool(row["enable_stabilize"]) if "enable_stabilize" in keys else False,
+            "auto_remove_silence": bool(row["auto_remove_silence"]) if "auto_remove_silence" in keys else False,
+            "edit_audio_mode": (row["edit_audio_mode"] if "edit_audio_mode" in keys else "") or "enhance_original",
+            "subtitle_style": (row["subtitle_style"] if "subtitle_style" in keys else "") or "clean_zh",
             "draft_storyboard": draft_obj,
             "script_approved": bool(row["script_approved"]) if "script_approved" in keys else False,
             "public_summary": row["public_summary"] if "public_summary" in keys else "",
@@ -915,4 +975,16 @@ class Database:
             "preset": str(cfg.get("preset") or "token_plan_cn"),
             "base_url": str(cfg.get("base_url") or "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1"),
             "default_model_override": str(cfg.get("default_model_override") or ""),
+        }
+
+    def get_downloader_public_status(self) -> dict[str, Any]:
+        cfg = self.get_provider_setting("downloader_settings")
+        cookie = str(cfg.get("cookie") or "").strip()
+        masked = ""
+        if cookie:
+            masked = "****" if len(cookie) <= 10 else f"{cookie[:6]}****{cookie[-4:]}"
+        return {
+            "cookie_configured": bool(cookie),
+            "masked_cookie": masked,
+            "user_agent": str(cfg.get("user_agent") or ""),
         }

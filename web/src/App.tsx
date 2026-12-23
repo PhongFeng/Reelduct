@@ -154,6 +154,7 @@ export default function App() {
           rules={bootstrap.evolution_rules}
           directApiPresets={bootstrap.direct_api_presets || []}
           videoApiConfig={bootstrap.video_api_config}
+          downloaderConfig={bootstrap.downloader_config}
           onClose={() => setShowNodeDrawer(false)}
           onRulesChanged={() => void loadStudio()}
           onVideoApiChanged={() => void loadStudio()}
@@ -173,7 +174,7 @@ export default function App() {
               </button>
             </div>
             <span className="badge badge-amber" style={{ alignSelf: "flex-start" }}>
-              演进规划中 · 当前已上线「代码程序化视频」「原生多模态生成」与「MCP / Agent 编排」
+              演进规划中 · 当前已上线「代码程序化视频」「原生多模态生成」「MCP / Agent 编排」与「视频编辑/增强」
             </span>
             <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.65 }}>{inspectParadigm.summary}</p>
             <div className="kv-line">

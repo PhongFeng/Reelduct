@@ -5,6 +5,7 @@ import json
 import logging
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 
 from reelduct.core.protocol import NodeHelloMessage
 
@@ -107,3 +108,15 @@ async def upload_run_artifacts(
         file_size_bytes=video_size,
     )
     return {"artifact_id": artifact["id"], "version": artifact["version"], "size_bytes": video_size}
+
+
+@router.get("/uploads/{upload_id}")
+async def download_source_upload(upload_id: str, request: Request) -> FileResponse:
+    auth = request.app.state.auth
+    if not auth.verify_node_bearer(request.headers.get("authorization")):
+        raise HTTPException(status_code=401, detail="Invalid node bearer token")
+    storage = request.app.state.storage
+    path = storage.resolve_source_upload(upload_id)
+    if not path:
+        raise HTTPException(status_code=404, detail="Uploaded source video not found")
+    return FileResponse(path, media_type="application/octet-stream", filename=path.name)
