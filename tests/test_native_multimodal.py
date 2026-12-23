@@ -97,6 +97,26 @@ for e in events:
     assert any(kind == "videogen" for _, kind, _, _ in captured)
 
 
+def test_qoder_url_extractor_ignores_pricing_and_docs_urls():
+    from reelduct.agent.engines.native_multimodal.qoder_runner import _extract_video_hints
+
+    vids: list[str] = []
+    urls: list[str] = []
+    _extract_video_hints(
+        'Error: HTTP 403: {"pricingUrl":"https://qoder.com.cn/pricing?client=qoder"}',
+        vids,
+        urls,
+    )
+    assert urls == []
+    _extract_video_hints(
+        'video_id=vid_abc12345 url=https://dashscope-result-bj.oss-cn-beijing.aliyuncs.com/out/clip.mp4?Expires=1',
+        vids,
+        urls,
+    )
+    assert vids == ["vid_abc12345"]
+    assert len(urls) == 1 and urls[0].startswith("https://dashscope-result-bj.")
+
+
 @pytest.mark.asyncio
 async def test_mock_dashscope_direct_api_submit_poll_download(tmp_path: Path):
     poll_calls = {"n": 0}

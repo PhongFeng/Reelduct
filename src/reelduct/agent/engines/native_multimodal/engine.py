@@ -134,7 +134,7 @@ class NativeMultimodalEngine(VideoEngine):
     async def _download_url_if_needed(self, url: str, dest: Path, cancel_event: asyncio.Event) -> bool:
         if not url.startswith(("http://", "https://")):
             src = Path(url)
-            if src.is_file() and src.stat().st_size > 1024:
+            if src.is_file() and src.stat().st_size > 1024 and self._looks_like_mp4(src):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
                 return True
@@ -145,17 +145,29 @@ class NativeMultimodalEngine(VideoEngine):
             async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as client:
                 async with client.stream("GET", url) as resp:
                     resp.raise_for_status()
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    if any(bad in ctype for bad in ("text/html", "application/json", "text/plain")):
+                        return False
                     with tmp.open("wb") as fh:
                         async for chunk in resp.aiter_bytes(65536):
                             if cancel_event.is_set():
                                 raise asyncio.CancelledError("Cancelled while downloading video")
                             fh.write(chunk)
-            if tmp.is_file() and tmp.stat().st_size > 1024:
+            if tmp.is_file() and tmp.stat().st_size > 1024 and self._looks_like_mp4(tmp):
                 tmp.replace(dest)
                 return True
+            tmp.unlink(missing_ok=True)
         except Exception:
             tmp.unlink(missing_ok=True)
         return False
+
+    @staticmethod
+    def _looks_like_mp4(path: Path) -> bool:
+        try:
+            head = path.read_bytes()[:32]
+            return b"ftyp" in head or head.startswith(b"\x1a\x45\xdf\xa3")
+        except Exception:
+            return False
 
     async def _run_qoder_agent_generation(
         self,
@@ -198,6 +210,17 @@ class NativeMultimodalEngine(VideoEngine):
         )
         session_id = q_res.session_id or dispatch.qoder_session_id
         last_msg = q_res.last_message
+
+        # Surface Qoder VideoGen entitlement / submission errors clearly instead of letting FFmpeg fail on missing files
+        for terr in q_res.tool_errors:
+            if "403" in terr and "pricing" in terr.lower():
+                raise RuntimeError(
+                    "Qoder CN CLI 内置 VideoGen 返回 HTTP 403（当前登录的 Qoder CN 账号套餐暂未包含 VideoGen 权限，"
+                    "详情见 https://qoder.com.cn/pricing?client=qoder）。"
+                    "若你已订阅阿里云百炼 Token Plan，请在右上角「算力节点与配置」抽屉填入 Token Plan API Key（sk-sp-...）并切换为「API Key 直连」通道。"
+                )
+            if "inference.videos.submit" in terr or "video generation" in terr.lower():
+                raise RuntimeError(f"Qoder VideoGen 提交失败：{mask_secret_text(terr)[:360]}")
 
         scenes = storyboard.get("scenes") or []
         manifest_path = ws / "generation_manifest.json"

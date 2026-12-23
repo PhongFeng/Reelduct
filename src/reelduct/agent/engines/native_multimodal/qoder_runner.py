@@ -23,6 +23,7 @@ class QoderRunResult:
     total_credits: float = 0.0
     tools_available: list[str] = field(default_factory=list)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    tool_errors: list[str] = field(default_factory=list)
     video_ids: list[str] = field(default_factory=list)
     video_urls: list[str] = field(default_factory=list)
     is_error: bool = False
@@ -45,8 +46,11 @@ def _extract_video_hints(blob: str, video_ids: list[str], video_urls: list[str])
         if vid not in video_ids:
             video_ids.append(vid)
     for m in _URL_RE.finditer(blob):
-        url = m.group(0).rstrip(".,;:")
-        if any(tok in url.lower() for tok in (".mp4", "video", "oss", "dashscope", "aliyuncs", "qoder")):
+        url = m.group(0).rstrip(".,;:\"')")
+        low = url.lower()
+        if any(bad in low for bad in ("pricing", "docs.", "help.", "login", "billing", "console.")):
+            continue
+        if any(tok in low for tok in (".mp4", ".mov", ".webm", "oss-", "dashscope-result", "/video/", "video_url")):
             if url not in video_urls:
                 video_urls.append(url)
 
@@ -240,9 +244,14 @@ async def run_qoder_exec(
                         if blk.get("type") == "tool_result":
                             raw_content = blk.get("content")
                             blob = raw_content if isinstance(raw_content, str) else json.dumps(raw_content, ensure_ascii=False)
-                            _extract_video_hints(blob, result.video_ids, result.video_urls)
-                            if any(k in blob.lower() for k in ("video_id", "http", "mp4", "completed", "succeeded")):
-                                await emit("rendering", "videogen", "收到工具返回", blob[:240], None, None)
+                            is_err_blk = bool(blk.get("is_error")) or blob.lstrip().startswith("Error:") or "HTTP 403" in blob
+                            if is_err_blk:
+                                result.tool_errors.append(blob[:500])
+                                await emit("rendering", "error", "工具调用返回错误", blob[:280], None, None)
+                            else:
+                                _extract_video_hints(blob, result.video_ids, result.video_urls)
+                                if any(k in blob.lower() for k in ("video_id", "http", "mp4", "completed", "succeeded")):
+                                    await emit("rendering", "videogen", "收到工具返回", blob[:240], None, None)
                 continue
 
             if etype == "result":
