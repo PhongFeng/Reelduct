@@ -26,6 +26,7 @@ class EngineResult:
     assistant_summary: str = ""
     codex_thread_id: str | None = None
     agy_conversation_id: str | None = None
+    qoder_session_id: str | None = None
     cli_backend: str = "codex"
     model_used: str = ""
     learned_lesson: dict[str, str] | None = None

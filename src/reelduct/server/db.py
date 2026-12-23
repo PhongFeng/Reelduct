@@ -127,6 +127,12 @@ CREATE TABLE IF NOT EXISTS evolution_rules (
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS provider_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+);
 """
 
 DEFAULT_EVOLUTION_RULES = [
@@ -184,6 +190,11 @@ class Database:
             ("projects", "model", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "reasoning_effort", "TEXT NOT NULL DEFAULT 'medium'"),
             ("projects", "agy_conversation_id", "TEXT"),
+            ("projects", "qoder_session_id", "TEXT"),
+            ("projects", "video_provider", "TEXT NOT NULL DEFAULT 'qoder_agent'"),
+            ("projects", "video_model", "TEXT NOT NULL DEFAULT 'happywan'"),
+            ("projects", "video_resolution", "TEXT NOT NULL DEFAULT '720P'"),
+            ("projects", "native_audio_mode", "TEXT NOT NULL DEFAULT 'native_audio'"),
             ("projects", "draft_storyboard_json", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "script_approved", "INTEGER NOT NULL DEFAULT 0"),
             ("projects", "public_summary", "TEXT NOT NULL DEFAULT ''"),
@@ -278,6 +289,10 @@ class Database:
         cli_backend: str = "codex",
         model: str = "",
         reasoning_effort: str = "medium",
+        video_provider: str = "qoder_agent",
+        video_model: str = "happywan",
+        video_resolution: str = "720P",
+        native_audio_mode: str = "native_audio",
     ) -> dict[str, Any]:
         pid = new_id("prj")
         now = utc_now()
@@ -286,8 +301,10 @@ class Database:
                 """
                 INSERT INTO projects
                 (id, title, paradigm, aspect_ratio, voice, language, voice_instruct,
-                 cli_backend, model, reasoning_effort, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                 cli_backend, model, reasoning_effort,
+                 video_provider, video_model, video_resolution, native_audio_mode,
+                 status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
                 """,
                 (
                     pid,
@@ -300,6 +317,10 @@ class Database:
                     cli_backend,
                     model,
                     reasoning_effort,
+                    video_provider,
+                    video_model,
+                    video_resolution,
+                    native_audio_mode,
                     now,
                     now,
                 ),
@@ -360,6 +381,11 @@ class Database:
             "reasoning_effort",
             "codex_thread_id",
             "agy_conversation_id",
+            "qoder_session_id",
+            "video_provider",
+            "video_model",
+            "video_resolution",
+            "native_audio_mode",
             "draft_storyboard_json",
             "script_approved",
             "public_summary",
@@ -418,6 +444,11 @@ class Database:
             "reasoning_effort": row["reasoning_effort"] if "reasoning_effort" in keys else "medium",
             "codex_thread_id": row["codex_thread_id"],
             "agy_conversation_id": row["agy_conversation_id"] if "agy_conversation_id" in keys else None,
+            "qoder_session_id": row["qoder_session_id"] if "qoder_session_id" in keys else None,
+            "video_provider": (row["video_provider"] if "video_provider" in keys else "") or "qoder_agent",
+            "video_model": (row["video_model"] if "video_model" in keys else "") or "happywan",
+            "video_resolution": (row["video_resolution"] if "video_resolution" in keys else "") or "720P",
+            "native_audio_mode": (row["native_audio_mode"] if "native_audio_mode" in keys else "") or "native_audio",
             "draft_storyboard": draft_obj,
             "script_approved": bool(row["script_approved"]) if "script_approved" in keys else False,
             "public_summary": row["public_summary"] if "public_summary" in keys else "",
@@ -806,3 +837,44 @@ class Database:
             cur = self._conn.execute("DELETE FROM evolution_rules WHERE id = ?", (rule_id,))
             self._conn.commit()
             return cur.rowcount > 0
+
+    # ------------------------------------------------------ Provider Settings
+    def get_provider_setting(self, key: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._conn.execute("SELECT value_json FROM provider_settings WHERE key = ?", (key,)).fetchone()
+            if not row:
+                return {}
+            try:
+                data = json.loads(row["value_json"] or "{}")
+                return data if isinstance(data, dict) else {}
+            except Exception:
+                return {}
+
+    def set_provider_setting(self, key: str, value: dict[str, Any]) -> dict[str, Any]:
+        now = utc_now()
+        raw = json.dumps(value, ensure_ascii=False)
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO provider_settings (key, value_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                """,
+                (key, raw, now),
+            )
+            self._conn.commit()
+        return value
+
+    def get_video_api_public_status(self) -> dict[str, Any]:
+        cfg = self.get_provider_setting("direct_video_api")
+        api_key = str(cfg.get("api_key") or "").strip()
+        masked = ""
+        if api_key:
+            masked = "****" if len(api_key) <= 8 else f"{api_key[:6]}****{api_key[-4:]}"
+        return {
+            "configured": bool(api_key),
+            "masked_key": masked,
+            "preset": str(cfg.get("preset") or "token_plan_cn"),
+            "base_url": str(cfg.get("base_url") or "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1"),
+            "default_model_override": str(cfg.get("default_model_override") or ""),
+        }

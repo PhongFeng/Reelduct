@@ -8,11 +8,13 @@ import {
   FileText,
   Film,
   Globe,
+  KeyRound,
   Play,
   Plus,
   Save,
   Send,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -21,25 +23,32 @@ import {
   type AspectRatioSpec,
   type Artifact,
   type ComputeNode,
+  type NativeVideoModelSpec,
   type ProjectDetail,
   type ProjectSummary,
   type RunEvent,
   type RunOptionsPayload,
   type StoryboardDoc,
   type StoryboardScene,
+  type VideoApiConfig,
   type VoicePreset,
 } from "../api";
 import { LiveEventStream } from "./LiveEventStream";
 
 interface Props {
+  selectedParadigm: string;
+  onSelectParadigm: (code: string) => void;
   projects: ProjectSummary[];
   voices: VoicePreset[];
   aspectRatios: AspectRatioSpec[];
+  nativeVideoModels: NativeVideoModelSpec[];
+  videoApiConfig?: VideoApiConfig;
   nodes: ComputeNode[];
+  onOpenNodeDrawer: () => void;
   onRefreshProjects: () => Promise<void>;
 }
 
-const STARTER_PROMPTS = [
+const PROGRAMMATIC_STARTERS = [
   {
     title: "AI 科普动画",
     prompt:
@@ -57,7 +66,25 @@ const STARTER_PROMPTS = [
   },
 ];
 
-const PUBLIC_TAGS = ["产品演示", "科技科普", "数据简报", "品牌宣发", "教程拆解", "创意动画"];
+const NATIVE_STARTERS = [
+  {
+    title: "极简美学产品广告",
+    prompt:
+      "策划一条 10 秒电影级产品广告短片：清晨柔和阳光洒在极简磨砂玻璃桌面上，一杯手冲精品咖啡升起细腻蒸汽，特写慢动作水珠沿琥珀色玻璃杯滑落，镜头缓缓环绕推进，温暖高定胶片质感，带清脆环境音与倒咖啡声。",
+  },
+  {
+    title: "未来城市概念预告",
+    prompt:
+      "策划一条 2 镜头科幻影视概念短片：第一镜航拍薄雾中的未来生态摩天城市与空中悬浮轻轨穿行在金色晨光间；第二镜切入近景，玻璃幕墙反射云海流光，宏大电影配乐与轻柔风声氛围。",
+  },
+  {
+    title: "微距自然治愈短片",
+    prompt:
+      "策划一条 8 秒一镜到底微距自然短片：雨后森林苔藓上晶莹露珠在微风中轻轻晃动，柔和丁达尔光穿透树叶洒下，浅景深电影摄影机缓慢推近，伴随清脆水滴与林间鸟鸣原生音效。",
+  },
+];
+
+const PUBLIC_TAGS = ["产品演示", "科技科普", "数据简报", "广告短片", "影视概念", "品牌宣发", "创意动画"];
 
 const PROJECT_STATUS_META: Record<string, { label: string; dot: string; badge: string }> = {
   script_review: { label: "脚本待审批", dot: "dot-amber", badge: "badge-amber" },
@@ -68,11 +95,62 @@ const PROJECT_STATUS_META: Record<string, { label: string; dot: string; badge: s
   idle: { label: "待命", dot: "dot-muted", badge: "" },
 };
 
+const DEFAULT_NATIVE_MODELS: NativeVideoModelSpec[] = [
+  {
+    id: "happywan",
+    label: "HappyWan · 旗舰全能音画",
+    family: "happywan",
+    qoder_model_id: "video_happywan",
+    dashscope_model_id: "happywan",
+    max_duration_sec: 45,
+    description: "原生音画同步与多镜头叙事表现优异",
+  },
+  {
+    id: "happywan_prime",
+    label: "HappyWan Prime · 精修电影版",
+    family: "happywan",
+    qoder_model_id: "video_happywan_prime",
+    dashscope_model_id: "happywan-prime",
+    max_duration_sec: 45,
+    description: "更高画质保真与复杂镜头一致性",
+  },
+  {
+    id: "wan",
+    label: "Wan 3.0 · 通用均衡版",
+    family: "wan",
+    qoder_model_id: "video_wan",
+    dashscope_model_id: "wan3.0-video",
+    max_duration_sec: 30,
+    description: "通义万相 3.0 主力文生/图生视频模型",
+  },
+  {
+    id: "wan_prime",
+    label: "Wan 3.0 Prime · 高清增强版",
+    family: "wan",
+    qoder_model_id: "video_wan_prime",
+    dashscope_model_id: "wan3.0-video-prime",
+    max_duration_sec: 30,
+    description: "通义万相 3.0 高精版本",
+  },
+];
+
+function formatBackendBadge(cliBackend?: string): string {
+  if (cliBackend === "antigravity") return "Antigravity";
+  if (cliBackend === "qoder") return "Qoder CN";
+  if (cliBackend === "direct_api") return "API 直连";
+  return "Codex";
+}
+
 export const StudioWorkspace: React.FC<Props> = ({
+  selectedParadigm,
+  onSelectParadigm,
   projects,
   voices,
   aspectRatios,
+  nativeVideoModels,
+  videoApiConfig,
   nodes,
+  onOpenNodeDrawer,
   onRefreshProjects,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(projects[0]?.id ?? null);
@@ -82,9 +160,19 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "3:4">("16:9");
   const [voice, setVoice] = useState("Vivian");
   const [voiceInstruct, setVoiceInstruct] = useState("清晰自然、节奏明快且有重点强调的科技解说语气");
+
+  // Programmatic CLI state
   const [cliBackend, setCliBackend] = useState<"codex" | "antigravity">("codex");
   const [model, setModel] = useState("");
   const [reasoningEffort, setReasoningEffort] = useState<"low" | "medium" | "high">("medium");
+
+  // Native Multimodal state
+  const [qoderModel, setQoderModel] = useState("Qwen4-Max");
+  const [videoProvider, setVideoProvider] = useState<"qoder_agent" | "direct_api">("qoder_agent");
+  const [videoModel, setVideoModel] = useState<"happywan" | "happywan_prime" | "wan" | "wan_prime">("happywan");
+  const [videoResolution, setVideoResolution] = useState<"720P" | "1080P">("720P");
+  const [nativeAudioMode, setNativeAudioMode] = useState<"native_audio" | "tts_voiceover" | "silent">("native_audio");
+
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
   const [savingScript, setSavingScript] = useState(false);
@@ -110,14 +198,46 @@ export const StudioWorkspace: React.FC<Props> = ({
   // Mobile pane switcher
   const [mobilePane, setMobilePane] = useState<"projects" | "chat" | "preview">("chat");
 
+  const activeParadigm = detail?.project?.paradigm || selectedParadigm || "programmatic_code";
+  const isNative = activeParadigm === "native_multimodal";
+  const videoModelsList = nativeVideoModels.length > 0 ? nativeVideoModels : DEFAULT_NATIVE_MODELS;
+
   const onlineNode = nodes.find((n) => n.online) || nodes[0] || null;
   const hasOnlineNode = nodes.some((n) => n.online);
   const cliBackends = onlineNode?.capabilities?.cli_backends || [];
   const activeBackendInfo = cliBackends.find((b) => b.id === cliBackend) || null;
+  const qoderBackendInfo = cliBackends.find((b) => b.id === "qoder") || null;
   const availableModels = activeBackendInfo?.models || [];
+  const qoderAvailableModels = qoderBackendInfo?.models || [
+    { id: "Qwen4-Max", label: "Qwen4-Max" },
+    { id: "Auto", label: "Auto" },
+    { id: "DeepSeek-V4-Pro", label: "DeepSeek-V4-Pro" },
+    { id: "MiniMax-M4", label: "MiniMax-M4" },
+  ];
   const resolvedDefaultModel =
     activeBackendInfo?.default_model ||
     (cliBackend === "codex" ? onlineNode?.capabilities?.codex_default_model || "gpt-6.3-astra" : "");
+
+  const directApiConfigured = Boolean(
+    videoApiConfig?.configured || nodes.some((n) => n.online && n.capabilities?.direct_video_api_configured)
+  );
+
+  // When user explicitly clicks another active paradigm in the top bar while viewing a project of a different paradigm,
+  // switch immediately to the new-project composer for that paradigm.
+  useEffect(() => {
+    if (
+      (selectedParadigm === "programmatic_code" || selectedParadigm === "native_multimodal") &&
+      detail &&
+      detail.project.paradigm !== selectedParadigm
+    ) {
+      setSelectedId(null);
+      setDetail(null);
+      setLiveEvents([]);
+      setDraftDoc(null);
+      setEditingScript(false);
+      setError("");
+    }
+  }, [selectedParadigm]);
 
   const loadDetail = async (pid: string) => {
     try {
@@ -127,9 +247,22 @@ export const StudioWorkspace: React.FC<Props> = ({
       setAspectRatio(data.project.aspect_ratio);
       setVoice(data.project.voice);
       if (data.project.voice_instruct) setVoiceInstruct(data.project.voice_instruct);
-      if (data.project.cli_backend) setCliBackend(data.project.cli_backend);
-      setModel(data.project.model || "");
-      if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
+      if (data.project.paradigm === "native_multimodal") {
+        setQoderModel(data.project.model || "Qwen4-Max");
+        if (data.project.video_provider) setVideoProvider(data.project.video_provider);
+        if (data.project.video_model) setVideoModel(data.project.video_model);
+        if (data.project.video_resolution) setVideoResolution(data.project.video_resolution);
+        if (data.project.native_audio_mode) setNativeAudioMode(data.project.native_audio_mode);
+      } else {
+        if (data.project.cli_backend === "codex" || data.project.cli_backend === "antigravity") {
+          setCliBackend(data.project.cli_backend);
+        }
+        setModel(data.project.model || "");
+        if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
+      }
+      if (data.project.paradigm !== selectedParadigm) {
+        onSelectParadigm(data.project.paradigm);
+      }
       setSelectedArtifactId((prev) =>
         data.artifacts.some((a) => a.id === prev) ? prev : data.artifacts[0]?.id ?? null
       );
@@ -139,7 +272,7 @@ export const StudioWorkspace: React.FC<Props> = ({
       }
       setDraftDoc(data.latest_storyboard ? JSON.parse(JSON.stringify(data.latest_storyboard)) : null);
       setEditingScript(false);
-      setFollowupMode(data.artifacts.length > 0 ? "render" : "script");
+      setFollowupMode(data.artifacts.length > 0 && data.project.paradigm === "programmatic_code" ? "render" : "script");
       if (data.project.status === "script_review") {
         setInspectorTab("storyboard");
       }
@@ -213,15 +346,33 @@ export const StudioWorkspace: React.FC<Props> = ({
 
   const selectedVoiceObj = voices.find((v) => v.id === voice);
 
-  const buildOptions = (): RunOptionsPayload => ({
-    aspect_ratio: aspectRatio,
-    voice,
-    language: selectedVoiceObj?.language || "Chinese",
-    voice_instruct: voiceInstruct,
-    cli_backend: cliBackend,
-    model,
-    reasoning_effort: reasoningEffort,
-  });
+  const buildOptions = (): RunOptionsPayload => {
+    if (isNative) {
+      return {
+        aspect_ratio: aspectRatio,
+        voice,
+        language: selectedVoiceObj?.language || "Chinese",
+        voice_instruct: "",
+        cli_backend: "qoder",
+        model: qoderModel || "Qwen4-Max",
+        reasoning_effort: "medium",
+        video_provider: videoProvider,
+        video_model: videoModel,
+        video_resolution: videoResolution,
+        native_audio_mode: nativeAudioMode,
+        direct_api_model_override: videoApiConfig?.default_model_override || "",
+      };
+    }
+    return {
+      aspect_ratio: aspectRatio,
+      voice,
+      language: selectedVoiceObj?.language || "Chinese",
+      voice_instruct: voiceInstruct,
+      cli_backend: cliBackend,
+      model,
+      reasoning_effort: reasoningEffort,
+    };
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,10 +382,9 @@ export const StudioWorkspace: React.FC<Props> = ({
     const options = buildOptions();
     try {
       if (!selectedId) {
-        // Stage 1: always generate script first for director review
         const res = await api.createProject({
           prompt: prompt.trim(),
-          paradigm: "programmatic_code",
+          paradigm: activeParadigm,
           mode: "script",
           options,
         });
@@ -281,6 +431,10 @@ export const StudioWorkspace: React.FC<Props> = ({
       setError("请先生成或填写完整分镜脚本后再审批渲染");
       return;
     }
+    if (isNative && videoProvider === "direct_api" && !directApiConfigured) {
+      setError("当前选择了「API Key 直连」，但尚未配置直连 API Key。请点击右上角算力节点图标配置，或切换为「Qoder Agent (Token Plan)」。");
+      return;
+    }
     setError("");
     setApproving(true);
     try {
@@ -311,16 +465,28 @@ export const StudioWorkspace: React.FC<Props> = ({
     setDraftDoc((prev) => {
       if (!prev) return prev;
       const nextIdx = prev.scenes.length + 1;
-      const nextScene: StoryboardScene = {
-        id: `scene_${String(nextIdx).padStart(2, "0")}`,
-        title: `第 ${nextIdx} 幕`,
-        narration: "",
-        visual_plan: "",
-        voice,
-        language: selectedVoiceObj?.language || "Chinese",
-        instruct: voiceInstruct,
-        pauseAfterSec: 0.4,
-      };
+      const nextScene: StoryboardScene = isNative
+        ? {
+            id: `shot_${String(nextIdx).padStart(2, "0")}`,
+            title: `镜头 ${nextIdx}`,
+            duration_sec: 5,
+            mode: "text_to_video",
+            camera_motion: "平稳推进",
+            video_prompt: "",
+            audio_cue: "",
+            narration: "",
+            visual_plan: "",
+          }
+        : {
+            id: `scene_${String(nextIdx).padStart(2, "0")}`,
+            title: `第 ${nextIdx} 幕`,
+            narration: "",
+            visual_plan: "",
+            voice,
+            language: selectedVoiceObj?.language || "Chinese",
+            instruct: voiceInstruct,
+            pauseAfterSec: 0.4,
+          };
       return { ...prev, scenes: [...prev.scenes, nextScene] };
     });
   };
@@ -335,7 +501,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const openPublishDialog = () => {
     if (!detail) return;
     setPubTitle(detail.project.title);
-    setPubTag(detail.project.public_tag || "产品演示");
+    setPubTag(detail.project.public_tag || (isNative ? "广告短片" : "产品演示"));
     setPubSummary(detail.project.public_summary || "");
     setShowPublishModal(true);
   };
@@ -379,6 +545,11 @@ export const StudioWorkspace: React.FC<Props> = ({
   const totalNarrationChars = hasStoryboard
     ? activeStoryboard!.scenes.reduce((acc, s) => acc + String(s.narration || "").trim().length, 0)
     : 0;
+  const totalPlannedSec = hasStoryboard
+    ? activeStoryboard!.scenes.reduce((acc, s) => acc + Number(s.duration_sec || 5), 0)
+    : 0;
+
+  const starters = isNative ? NATIVE_STARTERS : PROGRAMMATIC_STARTERS;
 
   return (
     <div className="studio-wrapper">
@@ -426,11 +597,12 @@ export const StudioWorkspace: React.FC<Props> = ({
           <div className="pane-body">
             {projects.length === 0 ? (
               <div className="empty-state" style={{ padding: 20, fontSize: 12.5 }}>
-                尚无视频项目，直接输入创意主题即可生成分镜脚本。
+                尚无视频项目，选择范式并输入创意主题即可生成分镜脚本。
               </div>
             ) : (
               projects.map((p) => {
                 const sm = PROJECT_STATUS_META[p.status] || PROJECT_STATUS_META.idle;
+                const isProjNative = p.paradigm === "native_multimodal";
                 return (
                   <div
                     key={p.id}
@@ -459,13 +631,12 @@ export const StudioWorkspace: React.FC<Props> = ({
                     </div>
                     <div className="project-item-row" style={{ fontSize: 11, color: "var(--muted)" }}>
                       <span>
-                        {p.aspect_ratio} · {p.voice}
-                        {p.latest_artifact ? ` · v${p.latest_artifact.version}` : ""}
+                        {isProjNative ? "原生多模态" : "代码视频"} · {p.aspect_ratio} ·{" "}
+                        {isProjNative ? p.video_model || "happywan" : p.voice}
                       </span>
-                      <div style={{ display: "flex", gap: 4 }}>
-                        {p.status === "script_review" && <span className="badge badge-amber">待审脚本</span>}
-                        {p.published && <span className="badge badge-active">已公开</span>}
-                      </div>
+                      <span className={`badge ${sm.badge}`} style={{ padding: "1px 6px", fontSize: 10.5 }}>
+                        {sm.label}
+                      </span>
                     </div>
                   </div>
                 );
@@ -474,91 +645,270 @@ export const StudioWorkspace: React.FC<Props> = ({
           </div>
         </aside>
 
-        {/* Center Pane: Director Chat & Live Stream */}
+        {/* Center Pane: Director Chat & Controls */}
         <section className="pane pane-chat">
           <div className="pane-head">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-              <strong style={{ fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {detail ? detail.project.title : "新建代码程序化视频"}
-              </strong>
-              {statusMeta && <span className={`badge ${statusMeta.badge}`}>{statusMeta.label}</span>}
-            </div>
-            {!hasOnlineNode && <span className="badge badge-amber">算力节点离线</span>}
-          </div>
-
-          <div className="options-bar">
-            <label className="field-inline">
-              CLI 引擎
-              <select
-                className="select"
-                value={cliBackend}
-                onChange={(e) => {
-                  const next = e.target.value as "codex" | "antigravity";
-                  setCliBackend(next);
-                  setModel("");
+            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
+              <strong
+                style={{
+                  fontSize: 13.5,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
                 }}
               >
-                <option value="codex">Codex CLI</option>
-                <option value="antigravity">Antigravity CLI (agy)</option>
-              </select>
-            </label>
-            <label className="field-inline">
-              模型
-              <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-                <option value="">
-                  默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
-                </option>
-                {availableModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label} ({m.id})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field-inline">
-              推理
-              <select
-                className="select"
-                value={reasoningEffort}
-                onChange={(e) => setReasoningEffort(e.target.value as "low" | "medium" | "high")}
-              >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-              </select>
-            </label>
-            <label className="field-inline">
-              比例
-              <select
-                className="select"
-                value={aspectRatio}
-                onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
-              >
-                {aspectRatios.map((a) => (
-                  <option key={a.ratio} value={a.ratio}>
-                    {a.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field-inline">
-              音色
-              <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
-                {voices.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                {detail ? detail.project.title : isNative ? "新建原生多模态视频" : "新建代码程序化视频"}
+              </strong>
+              {!detail && (
+                <div style={{ display: "flex", gap: 4 }}>
+                  <button
+                    type="button"
+                    className={`filter-pill ${!isNative ? "active" : ""}`}
+                    style={{ padding: "2px 8px", fontSize: 11 }}
+                    onClick={() => onSelectParadigm("programmatic_code")}
+                  >
+                    代码程序化
+                  </button>
+                  <button
+                    type="button"
+                    className={`filter-pill ${isNative ? "active" : ""}`}
+                    style={{ padding: "2px 8px", fontSize: 11 }}
+                    onClick={() => onSelectParadigm("native_multimodal")}
+                  >
+                    原生多模态
+                  </button>
+                </div>
+              )}
+              {detail && (
+                <span className="badge badge-accent">
+                  {isNative ? "原生多模态" : "代码程序化"}
+                </span>
+              )}
+              {statusMeta && (
+                <span className={`badge ${statusMeta.badge}`}>{statusMeta.label}</span>
+              )}
+            </div>
+            <span className={`badge ${hasOnlineNode ? "badge-active" : "badge-red"}`}>
+              {hasOnlineNode ? "算力在线" : "节点离线"}
+            </span>
           </div>
 
+          {/* Model & Generation Settings Bar — adapts cleanly to active paradigm */}
+          {isNative ? (
+            <div className="studio-toolbar">
+              <label className="field-inline">
+                脚本模型 (Qoder)
+                <select className="select" value={qoderModel} onChange={(e) => setQoderModel(e.target.value)}>
+                  {qoderAvailableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                生成通道
+                <select
+                  className="select"
+                  value={videoProvider}
+                  onChange={(e) => setVideoProvider(e.target.value as "qoder_agent" | "direct_api")}
+                >
+                  <option value="qoder_agent">Qoder Agent (Token Plan)</option>
+                  <option value="direct_api">
+                    API Key 直连{directApiConfigured ? " · 已配置" : " · 未配 Key"}
+                  </option>
+                </select>
+              </label>
+              <label className="field-inline">
+                视频模型
+                <select
+                  className="select"
+                  value={videoModel}
+                  onChange={(e) =>
+                    setVideoModel(e.target.value as "happywan" | "happywan_prime" | "wan" | "wan_prime")
+                  }
+                >
+                  {videoModelsList.map((vm) => (
+                    <option key={vm.id} value={vm.id}>
+                      {vm.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                比例
+                <select
+                  className="select"
+                  value={aspectRatio}
+                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                >
+                  {aspectRatios.map((a) => (
+                    <option key={a.ratio} value={a.ratio}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                清晰度
+                <select
+                  className="select"
+                  value={videoResolution}
+                  onChange={(e) => setVideoResolution(e.target.value as "720P" | "1080P")}
+                >
+                  <option value="720P">720P (推荐)</option>
+                  <option value="1080P">1080P 高清</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                音频
+                <select
+                  className="select"
+                  value={nativeAudioMode}
+                  onChange={(e) =>
+                    setNativeAudioMode(e.target.value as "native_audio" | "tts_voiceover" | "silent")
+                  }
+                >
+                  <option value="native_audio">原生音画同步</option>
+                  <option value="tts_voiceover">叠加本地 Qwen3-TTS 配音</option>
+                  <option value="silent">无声画面</option>
+                </select>
+              </label>
+              {nativeAudioMode === "tts_voiceover" && (
+                <label className="field-inline">
+                  音色
+                  <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                    {voices.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          ) : (
+            <div className="studio-toolbar">
+              <label className="field-inline">
+                CLI
+                <select
+                  className="select"
+                  value={cliBackend}
+                  onChange={(e) => {
+                    setCliBackend(e.target.value as "codex" | "antigravity");
+                    setModel("");
+                  }}
+                >
+                  <option value="codex">Codex CLI</option>
+                  <option value="antigravity">Antigravity CLI (agy)</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                模型
+                <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                  <option value="">
+                    默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
+                  </option>
+                  {availableModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label} ({m.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                推理
+                <select
+                  className="select"
+                  value={reasoningEffort}
+                  onChange={(e) => setReasoningEffort(e.target.value as "low" | "medium" | "high")}
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </label>
+              <label className="field-inline">
+                比例
+                <select
+                  className="select"
+                  value={aspectRatio}
+                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                >
+                  {aspectRatios.map((a) => (
+                    <option key={a.ratio} value={a.ratio}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                音色
+                <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+
           <div className="pane-body">
-            {activeBackendInfo && activeBackendInfo.hint && (
+            {!isNative && activeBackendInfo && activeBackendInfo.hint && (
               <div className="warn-banner" style={{ marginBottom: 10 }}>
                 {activeBackendInfo.hint}
               </div>
             )}
+            {isNative && qoderBackendInfo && qoderBackendInfo.hint && (
+              <div className="warn-banner" style={{ marginBottom: 10 }}>
+                {qoderBackendInfo.hint}
+              </div>
+            )}
+            {isNative && videoProvider === "direct_api" && !directApiConfigured && (
+              <div
+                className="warn-banner"
+                style={{
+                  marginBottom: 10,
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                }}
+              >
+                <span>
+                  当前选择了「API Key 直连」，但尚未配置阿里云百炼 / Token Plan API Key（脚本仍可先由 Qoder 通用大模型生成）。
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: "4px 10px", fontSize: 11.5, flexShrink: 0 }}
+                  onClick={onOpenNodeDrawer}
+                >
+                  <KeyRound size={12} />
+                  去配置 Key
+                </button>
+              </div>
+            )}
+            {isNative &&
+              videoProvider === "qoder_agent" &&
+              onlineNode?.capabilities?.qoder_available &&
+              !onlineNode.capabilities.qoder_videogen_supports_model_arg && (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: "7px 10px",
+                    borderRadius: 8,
+                    background: "var(--surface-2)",
+                    border: "1px solid var(--border)",
+                    fontSize: 11.5,
+                    color: "var(--muted)",
+                  }}
+                >
+                  提示：当前节点 Qoder CLI ({onlineNode.capabilities.qoder_version || "1.2.3"}) 的内置 VideoGen 工具由 Qoder 服务端自动路由；如需精确指定 <code>happywan</code> / <code>wan3.0-video</code> 模型 ID，可随时配置直连 API Key 切换。
+                </div>
+              )}
             {error && (
               <div className="error-banner" style={{ marginBottom: 12 }}>
                 {error}
@@ -568,14 +918,18 @@ export const StudioWorkspace: React.FC<Props> = ({
             {!detail ? (
               <div>
                 <div className="two-step-hint">
-                  <span className="badge badge-accent">两阶段可控流程</span>
+                  <span className="badge badge-accent">
+                    {isNative ? "原生多模态两阶段流程" : "两阶段可控流程"}
+                  </span>
                   <span>
-                    第一步先生成分镜与口语脚本（不限时长，按内容自然编排）→ 审阅满意后一键审批再合成语音并渲染成片。
+                    {isNative
+                      ? "第一步由 Qoder CN 通用大模型策划影视分镜与运镜提示词（不消耗视频额度）→ 审批锁定后再由 Qoder Agent 或直连 API 驱动 Wan / HappyWan 成片。"
+                      : "第一步先生成分镜与口语脚本（不限时长，按内容自然编排）→ 审阅满意后一键审批再合成语音并渲染成片。"}
                   </span>
                 </div>
                 <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 16 }}>快速开始灵感：</div>
                 <div className="preset-grid">
-                  {STARTER_PROMPTS.map((item) => (
+                  {starters.map((item) => (
                     <button
                       key={item.title}
                       type="button"
@@ -597,7 +951,11 @@ export const StudioWorkspace: React.FC<Props> = ({
                     <div>
                       <strong>分镜脚本已就绪，等待你的审批</strong>
                       <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                        共 {activeStoryboard!.scenes.length} 幕 · 约 {totalNarrationChars} 字旁白（成片时长将按真实语速自然生成）
+                        {isNative
+                          ? `共 ${activeStoryboard!.scenes.length} 个镜头 · 预计约 ${totalPlannedSec} 秒 · 通道 ${
+                              videoProvider === "direct_api" ? "API 直连" : "Qoder Agent"
+                            } (${videoModel})`
+                          : `共 ${activeStoryboard!.scenes.length} 幕 · 约 ${totalNarrationChars} 字旁白（成片时长将按真实语速自然生成）`}
                       </div>
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
@@ -635,7 +993,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                                 {matchedRun.mode === "script" ? "脚本策划" : "成片渲染"}
                               </span>
                               <span className="badge badge-accent">
-                                {matchedRun.cli_backend === "antigravity" ? "Antigravity" : "Codex"}
+                                {formatBackendBadge(matchedRun.cli_backend)}
                                 {matchedRun.model_used ? ` · ${matchedRun.model_used}` : ""}
                               </span>
                             </>
@@ -655,21 +1013,27 @@ export const StudioWorkspace: React.FC<Props> = ({
           </div>
 
           <form className="composer" onSubmit={handleSubmit}>
-            <input
-              className="input"
-              style={{ fontSize: 12 }}
-              placeholder="语音风格指令（可选），如：清晰自然、节奏明快且有重点强调的科技解说语气"
-              value={voiceInstruct}
-              onChange={(e) => setVoiceInstruct(e.target.value)}
-            />
+            {!isNative && (
+              <input
+                className="input"
+                style={{ fontSize: 12 }}
+                placeholder="语音风格指令（可选），如：清晰自然、节奏明快且有重点强调的科技解说语气"
+                value={voiceInstruct}
+                onChange={(e) => setVoiceInstruct(e.target.value)}
+              />
+            )}
             <textarea
               className="textarea"
               placeholder={
                 !detail
-                  ? "描述你想制作的视频主题、核心观点与风格（无需填时长），第一步将先输出分镜脚本供你审批..."
+                  ? isNative
+                    ? "描述你想生成的写实短片、广告镜头、运镜氛围与声音细节，第一步将由 Qoder 通用大模型输出可审阅的影视分镜脚本..."
+                    : "描述你想制作的视频主题、核心观点与风格（无需填时长），第一步将先输出分镜脚本供你审批..."
                   : followupMode === "script"
-                  ? "输入对当前分镜脚本的修改意见（如：增加一幕数据对比、把第 2 幕旁白写得更口语化）..."
-                  : "输入对当前视频画面的迭代要求（如：调整主色调、优化图表动画），将基于现有工程重新渲染..."
+                  ? isNative
+                    ? "输入对当前影视分镜的修改意见（如：改成一镜到底 8 秒、增强黄金时刻光影、加一段环境风声）..."
+                    : "输入对当前分镜脚本的修改意见（如：增加一幕数据对比、把第 2 幕旁白写得更口语化）..."
+                  : "输入对当前视频画面的迭代要求，将基于现有工程重新生成..."
               }
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
@@ -695,14 +1059,14 @@ export const StudioWorkspace: React.FC<Props> = ({
                     className={`filter-pill ${followupMode === "render" ? "active" : ""}`}
                     onClick={() => setFollowupMode("render")}
                     disabled={detail.artifacts.length === 0}
-                    title={detail.artifacts.length === 0 ? "审批脚本生成初版视频后可直接微调画面" : ""}
+                    title={detail.artifacts.length === 0 ? "审批脚本生成初版视频后可直接迭代" : ""}
                   >
-                    直接迭代成片
+                    直接重新生成
                   </button>
                 </div>
               ) : (
                 <span style={{ fontSize: 11.5, color: "var(--muted)" }}>
-                  Ctrl/Cmd + Enter 发送 · 先出脚本审批，满意后再渲染成片
+                  Ctrl/Cmd + Enter 发送 · 先出脚本审批，满意后再生成视频
                 </span>
               )}
               <button
@@ -717,7 +1081,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                   ? "生成视频脚本"
                   : followupMode === "script"
                   ? "更新脚本"
-                  : "迭代生成新版本"}
+                  : "生成新版本"}
               </button>
             </div>
           </form>
@@ -787,14 +1151,18 @@ export const StudioWorkspace: React.FC<Props> = ({
                   onClick={() => setInspectorTab("storyboard")}
                 >
                   <FileText size={13} style={{ marginRight: 5, verticalAlign: -2 }} />
-                  分镜脚本{hasStoryboard ? ` (${activeStoryboard!.scenes.length} 幕)` : ""}
+                  分镜脚本{hasStoryboard ? ` (${activeStoryboard!.scenes.length} ${isNative ? "镜" : "幕"})` : ""}
                 </button>
                 <button
                   className={`tab-btn ${inspectorTab === "code" ? "active" : ""}`}
                   onClick={() => setInspectorTab("code")}
                 >
-                  <Code2 size={13} style={{ marginRight: 5, verticalAlign: -2 }} />
-                  生成代码
+                  {isNative ? (
+                    <Sparkles size={13} style={{ marginRight: 5, verticalAlign: -2 }} />
+                  ) : (
+                    <Code2 size={13} style={{ marginRight: 5, verticalAlign: -2 }} />
+                  )}
+                  {isNative ? "生成清单" : "生成代码"}
                 </button>
                 <button
                   className={`tab-btn ${inspectorTab === "qc" ? "active" : ""}`}
@@ -813,7 +1181,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                   脚本审阅与成片预览区
                 </p>
                 <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.6 }}>
-                  提交创意后，将先在此呈现可编辑的完整分镜与口语脚本；你确认审批后才会合成语音并渲染视频。
+                  {isNative
+                    ? "提交创意后，Qoder 通用大模型将先输出可逐镜编辑的影视分镜与提示词；确认审批后再启动原生多模态视频生成。"
+                    : "提交创意后，将先在此呈现可编辑的完整分镜与口语脚本；你确认审批后才会合成语音并渲染视频。"}
                 </p>
               </div>
             ) : inspectorTab === "storyboard" ? (
@@ -821,8 +1191,18 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   <div className="script-toolbar">
                     <div style={{ fontSize: 12, color: "var(--muted)" }}>
-                      共 <strong>{activeStoryboard!.scenes.length}</strong> 幕 · 约{" "}
-                      <strong>{totalNarrationChars}</strong> 字旁白（自然语速决定成片时长）
+                      {isNative ? (
+                        <>
+                          共 <strong>{activeStoryboard!.scenes.length}</strong> 个镜头 · 预计{" "}
+                          <strong>{totalPlannedSec}s</strong>
+                          {activeStoryboard?.visual_style ? ` · ${activeStoryboard.visual_style.slice(0, 26)}` : ""}
+                        </>
+                      ) : (
+                        <>
+                          共 <strong>{activeStoryboard!.scenes.length}</strong> 幕 · 约{" "}
+                          <strong>{totalNarrationChars}</strong> 字旁白（自然语速决定成片时长）
+                        </>
+                      )}
                     </div>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       {!editingScript ? (
@@ -881,10 +1261,27 @@ export const StudioWorkspace: React.FC<Props> = ({
 
                   {activeStoryboard!.scenes.map((sc, idx) => (
                     <div key={`${sc.id || idx}-${idx}`} className="scene-card">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
-                        <span className="badge badge-accent">第 {idx + 1} 幕</span>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 8,
+                          marginBottom: 8,
+                        }}
+                      >
+                        <span className="badge badge-accent">
+                          {isNative ? `镜头 ${idx + 1}` : `第 ${idx + 1} 幕`}
+                        </span>
                         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                          {Boolean(sc.voice) && <span className="badge">{String(sc.voice)}</span>}
+                          {isNative ? (
+                            <>
+                              <span className="badge">{sc.duration_sec || 5}s</span>
+                              <span className="badge">{sc.mode || "text_to_video"}</span>
+                            </>
+                          ) : (
+                            Boolean(sc.voice) && <span className="badge">{String(sc.voice)}</span>
+                          )}
                           {editingScript && activeStoryboard!.scenes.length > 1 && (
                             <button
                               type="button"
@@ -899,34 +1296,133 @@ export const StudioWorkspace: React.FC<Props> = ({
                       </div>
 
                       {editingScript ? (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                          <label className="form-label">
-                            分镜标题
-                            <input
-                              className="input"
-                              value={sc.title || ""}
-                              onChange={(e) => updateDraftScene(idx, "title", e.target.value)}
-                            />
-                          </label>
-                          <label className="form-label">
-                            口语旁白（将由本地 Qwen3-TTS 朗读）
-                            <textarea
-                              className="textarea"
-                              rows={3}
-                              value={sc.narration || ""}
-                              onChange={(e) => updateDraftScene(idx, "narration", e.target.value)}
-                            />
-                          </label>
-                          <label className="form-label">
-                            画面与动效构想
-                            <textarea
-                              className="textarea"
-                              rows={2}
-                              value={String(sc.visual_plan || "")}
-                              onChange={(e) => updateDraftScene(idx, "visual_plan", e.target.value)}
-                            />
-                          </label>
-                        </div>
+                        isNative ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 90px 150px", gap: 8 }}>
+                              <label className="form-label">
+                                镜头标题
+                                <input
+                                  className="input"
+                                  value={sc.title || ""}
+                                  onChange={(e) => updateDraftScene(idx, "title", e.target.value)}
+                                />
+                              </label>
+                              <label className="form-label">
+                                时长 (秒)
+                                <input
+                                  className="input"
+                                  type="number"
+                                  min={2}
+                                  max={45}
+                                  value={Number(sc.duration_sec || 5)}
+                                  onChange={(e) =>
+                                    updateDraftScene(
+                                      idx,
+                                      "duration_sec",
+                                      Math.max(2, Math.min(45, Number(e.target.value) || 5))
+                                    )
+                                  }
+                                />
+                              </label>
+                              <label className="form-label">
+                                生成模式
+                                <select
+                                  className="select"
+                                  value={sc.mode || "text_to_video"}
+                                  onChange={(e) => updateDraftScene(idx, "mode", e.target.value)}
+                                >
+                                  <option value="text_to_video">文生视频</option>
+                                  <option value="first_frame_to_video">首帧生视频</option>
+                                  <option value="reference_to_video">参考图生视频</option>
+                                </select>
+                              </label>
+                            </div>
+                            <label className="form-label">
+                              视频生成提示词（主体动作、运镜、光影、质感）
+                              <textarea
+                                className="textarea"
+                                rows={3}
+                                value={String(sc.video_prompt || "")}
+                                onChange={(e) => updateDraftScene(idx, "video_prompt", e.target.value)}
+                              />
+                            </label>
+                            <label className="form-label">
+                              原生音效 / 氛围提示
+                              <input
+                                className="input"
+                                value={String(sc.audio_cue || "")}
+                                onChange={(e) => updateDraftScene(idx, "audio_cue", e.target.value)}
+                              />
+                            </label>
+                            <label className="form-label">
+                              台词 / 旁白（可选，开启本地 TTS 叠加时朗读）
+                              <textarea
+                                className="textarea"
+                                rows={2}
+                                value={sc.narration || ""}
+                                onChange={(e) => updateDraftScene(idx, "narration", e.target.value)}
+                              />
+                            </label>
+                          </div>
+                        ) : (
+                          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <label className="form-label">
+                              分镜标题
+                              <input
+                                className="input"
+                                value={sc.title || ""}
+                                onChange={(e) => updateDraftScene(idx, "title", e.target.value)}
+                              />
+                            </label>
+                            <label className="form-label">
+                              口语旁白（将由本地 Qwen3-TTS 朗读）
+                              <textarea
+                                className="textarea"
+                                rows={3}
+                                value={sc.narration || ""}
+                                onChange={(e) => updateDraftScene(idx, "narration", e.target.value)}
+                              />
+                            </label>
+                            <label className="form-label">
+                              画面与动效构想
+                              <textarea
+                                className="textarea"
+                                rows={2}
+                                value={String(sc.visual_plan || "")}
+                                onChange={(e) => updateDraftScene(idx, "visual_plan", e.target.value)}
+                              />
+                            </label>
+                          </div>
+                        )
+                      ) : isNative ? (
+                        <>
+                          <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 6 }}>
+                            {sc.title || sc.id}
+                          </div>
+                          {Boolean(sc.video_prompt) && (
+                            <div style={{ fontSize: 12.8, color: "var(--text)", lineHeight: 1.65 }}>
+                              {String(sc.video_prompt)}
+                            </div>
+                          )}
+                          {Boolean(sc.camera_motion) && (
+                            <div className="scene-visual-note">
+                              <strong>运镜：</strong>
+                              {String(sc.camera_motion)}
+                            </div>
+                          )}
+                          {Boolean(sc.audio_cue) && (
+                            <div className="scene-visual-note">
+                              <strong>音效与声景：</strong>
+                              {String(sc.audio_cue)}
+                            </div>
+                          )}
+                          {Boolean(sc.narration) && (
+                            <div className="scene-visual-note">
+                              <strong>旁白/台词：</strong>
+                              {sc.narration}
+                            </div>
+                          )}
+                        </>
                       ) : (
                         <>
                           <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 6 }}>
@@ -949,7 +1445,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                   {editingScript && (
                     <button type="button" className="btn" onClick={addDraftScene}>
                       <Plus size={14} />
-                      新增一幕分镜
+                      {isNative ? "新增一个镜头" : "新增一幕分镜"}
                     </button>
                   )}
                 </div>
@@ -979,7 +1475,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </div>
               ) : (
                 <div className="empty-state" style={{ padding: 20 }}>
-                  审批脚本并渲染视频后可在此检视生成的源码
+                  {isNative ? "成片生成完成后可在此检视分镜配置与生成清单" : "审批脚本并渲染视频后可在此检视生成的源码"}
                 </div>
               )
             ) : detail.latest_qc ? (
@@ -1003,7 +1499,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         </section>
       </div>
 
-      {/* Publish to Showcase Modal (custom external title, tag, summary) */}
+      {/* Publish to Showcase Modal */}
       {showPublishModal && detail && (
         <div className="modal-backdrop" onClick={() => setShowPublishModal(false)}>
           <div className="modal-card" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>

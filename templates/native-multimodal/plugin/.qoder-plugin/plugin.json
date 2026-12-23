@@ -1,0 +1,11 @@
+{
+  "name": "reelduct-native-video",
+  "version": "1.0.0",
+  "description": "Reelduct Native Multimodal Video Generation Skill for Qoder CN CLI (VideoGen / VideoGenRetrieve / ImageGen orchestration).",
+  "author": {
+    "name": "Reelduct"
+  },
+  "skills": [
+    "./skills/reelduct-native-video"
+  ]
+}

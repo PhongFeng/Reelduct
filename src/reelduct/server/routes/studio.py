@@ -9,7 +9,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from reelduct.core.models import ASPECT_RATIOS, GenerationOptions, QWEN3_VOICES, RunMode
+from reelduct.core.models import (
+    ASPECT_RATIOS,
+    DIRECT_API_PRESETS,
+    NATIVE_VIDEO_MODELS,
+    GenerationOptions,
+    QWEN3_VOICES,
+    RunMode,
+)
 from reelduct.core.paradigms import PARADIGMS, get_paradigm
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
@@ -63,6 +70,30 @@ class UpdateEvolutionRuleRequest(BaseModel):
     enabled: bool | None = None
 
 
+class UpdateVideoApiSettingsRequest(BaseModel):
+    preset: str = Field(default="token_plan_cn", max_length=40)
+    base_url: str = Field(default="", max_length=300)
+    api_key: str | None = Field(default=None, max_length=300)
+    clear_api_key: bool = False
+    default_model_override: str = Field(default="", max_length=100)
+
+
+def _check_direct_api_ready(db: Any, paradigm: str, opts: GenerationOptions, mode: str) -> None:
+    if paradigm != "native_multimodal" or mode != "render" or opts.video_provider != "direct_api":
+        return
+    cloud_has_key = bool(db.get_video_api_public_status().get("configured"))
+    node_has_key = any(
+        bool((n.get("capabilities") or {}).get("direct_video_api_configured"))
+        for n in db.list_nodes()
+        if n.get("online")
+    )
+    if not cloud_has_key and not node_has_key:
+        raise HTTPException(
+            status_code=400,
+            detail="尚未配置「API Key 直连」凭证。请点击右上角算力节点图标填入阿里云百炼 / Token Plan API Key，或切换为「Qoder Agent (Token Plan)」通道。",
+        )
+
+
 def _derive_title(title: str, prompt: str) -> str:
     if title.strip():
         return title.strip()[:80]
@@ -92,10 +123,42 @@ async def studio_bootstrap(request: Request, _: str = Depends(require_operator_d
         "paradigms": [p.model_dump() for p in PARADIGMS],
         "voices": [v.model_dump() for v in QWEN3_VOICES],
         "aspect_ratios": [a.model_dump() for a in ASPECT_RATIOS.values()],
+        "native_video_models": [m.model_dump() for m in NATIVE_VIDEO_MODELS],
+        "direct_api_presets": [p.model_dump() for p in DIRECT_API_PRESETS],
+        "video_api_config": db.get_video_api_public_status(),
         "nodes": db.list_nodes(),
         "projects": projects,
         "evolution_rules": db.list_evolution_rules(),
     }
+
+
+@router.get("/settings/video-api")
+async def get_video_api_settings(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
+    return {"video_api_config": request.app.state.db.get_video_api_public_status()}
+
+
+@router.put("/settings/video-api")
+async def update_video_api_settings(
+    body: UpdateVideoApiSettingsRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    existing = db.get_provider_setting("direct_video_api")
+    preset_map = {p.id: p.base_url for p in DIRECT_API_PRESETS}
+    resolved_base = body.base_url.strip() or preset_map.get(body.preset, "") or str(existing.get("base_url") or "")
+    new_cfg: dict[str, Any] = {
+        "preset": body.preset.strip() or "token_plan_cn",
+        "base_url": resolved_base,
+        "default_model_override": body.default_model_override.strip(),
+        "api_key": str(existing.get("api_key") or ""),
+    }
+    if body.clear_api_key:
+        new_cfg["api_key"] = ""
+    elif body.api_key is not None and body.api_key.strip():
+        new_cfg["api_key"] = body.api_key.strip()
+    db.set_provider_setting("direct_video_api", new_cfg)
+    return {"video_api_config": db.get_video_api_public_status()}
 
 
 @router.get("/nodes")
@@ -122,25 +185,33 @@ async def create_project(
     if not spec:
         raise HTTPException(status_code=400, detail=f"Unknown paradigm: {body.paradigm}")
     if spec.status != "active":
-        raise HTTPException(status_code=400, detail=f"范式「{spec.name}」在 v1 为架构扩展槽，当前仅激活「代码程序化视频」")
+        raise HTTPException(status_code=400, detail=f"范式「{spec.name}」目前处于演进规划阶段，暂未激活")
     db = request.app.state.db
     hub = request.app.state.hub
+    opts = body.options
+    if body.paradigm == "native_multimodal":
+        opts = opts.model_copy(update={"cli_backend": "qoder"})
+    _check_direct_api_ready(db, body.paradigm, opts, body.mode)
     title = _derive_title(body.title, body.prompt)
     project = db.create_project(
         title=title,
         paradigm=body.paradigm,
-        aspect_ratio=body.options.aspect_ratio,
-        voice=body.options.voice,
-        language=body.options.language,
-        voice_instruct=body.options.voice_instruct,
-        cli_backend=body.options.cli_backend,
-        model=body.options.model,
-        reasoning_effort=body.options.reasoning_effort,
+        aspect_ratio=opts.aspect_ratio,
+        voice=opts.voice,
+        language=opts.language,
+        voice_instruct=opts.voice_instruct,
+        cli_backend=opts.cli_backend,
+        model=opts.model,
+        reasoning_effort=opts.reasoning_effort,
+        video_provider=opts.video_provider,
+        video_model=opts.video_model,
+        video_resolution=opts.video_resolution,
+        native_audio_mode=opts.native_audio_mode,
     )
     run = db.create_run(
         project_id=project["id"],
         prompt=body.prompt.strip(),
-        options=body.options.model_dump(),
+        options=opts.model_dump(),
         paradigm=body.paradigm,
         mode=body.mode,
         is_followup=False,
@@ -261,10 +332,21 @@ async def approve_script_and_render(
         voice=project["voice"],
         language=project["language"],
         voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
-        cli_backend=project.get("cli_backend") or "codex",
+        cli_backend=project.get("cli_backend") or ("qoder" if project["paradigm"] == "native_multimodal" else "codex"),
         model=project.get("model") or "",
         reasoning_effort=project.get("reasoning_effort") or "medium",
+        video_provider=project.get("video_provider") or "qoder_agent",
+        video_model=project.get("video_model") or "happywan",
+        video_resolution=project.get("video_resolution") or "720P",
+        native_audio_mode=project.get("native_audio_mode") or "native_audio",
     )
+    if project["paradigm"] == "native_multimodal":
+        opts = opts.model_copy(update={"cli_backend": "qoder"})
+        if opts.video_provider == "direct_api" and not opts.direct_api_model_override:
+            override = str(db.get_video_api_public_status().get("default_model_override") or "").strip()
+            if override:
+                opts = opts.model_copy(update={"direct_api_model_override": override})
+    _check_direct_api_ready(db, project["paradigm"], opts, "render")
     db.update_project(
         project_id,
         draft_storyboard=storyboard,
@@ -276,15 +358,25 @@ async def approve_script_and_render(
         cli_backend=opts.cli_backend,
         model=opts.model,
         reasoning_effort=opts.reasoning_effort,
+        video_provider=opts.video_provider,
+        video_model=opts.video_model,
+        video_resolution=opts.video_resolution,
+        native_audio_mode=opts.native_audio_mode,
     )
-    prompt_text = body.note.strip() or "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+    prompt_text = body.note.strip() or (
+        "已审批多模态分镜脚本，请按已锁定分镜调用视频生成模型渲染并封装高清成片。"
+        if project["paradigm"] == "native_multimodal"
+        else "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
+    )
     run = db.create_run(
         project_id=project_id,
         prompt=prompt_text,
         options=opts.model_dump(),
         paradigm=project["paradigm"],
         mode="render",
-        is_followup=bool(project.get("codex_thread_id") or project.get("agy_conversation_id")),
+        is_followup=bool(
+            project.get("codex_thread_id") or project.get("agy_conversation_id") or project.get("qoder_session_id")
+        ),
         codex_thread_id=project.get("codex_thread_id"),
     )
     msg = db.add_message(project_id, role="user", content=f"✓ {prompt_text}", run_id=run["id"])
@@ -332,10 +424,19 @@ async def send_followup(
         voice=project["voice"],
         language=project["language"],
         voice_instruct=project["voice_instruct"] or "清晰自然、节奏明快且有重点强调的科技解说语气",
-        cli_backend=project.get("cli_backend") or "codex",
+        cli_backend=project.get("cli_backend") or ("qoder" if project["paradigm"] == "native_multimodal" else "codex"),
         model=project.get("model") or "",
         reasoning_effort=project.get("reasoning_effort") or "medium",
+        video_provider=project.get("video_provider") or "qoder_agent",
+        video_model=project.get("video_model") or "happywan",
+        video_resolution=project.get("video_resolution") or "720P",
+        native_audio_mode=project.get("native_audio_mode") or "native_audio",
     )
+    if project["paradigm"] == "native_multimodal":
+        opts = opts.model_copy(update={"cli_backend": "qoder"})
+    has_artifacts = len(db.list_artifacts(project_id)) > 0
+    resolved_mode: RunMode = body.mode or ("render" if has_artifacts else "script")
+    _check_direct_api_ready(db, project["paradigm"], opts, resolved_mode)
     db.update_project(
         project_id,
         aspect_ratio=opts.aspect_ratio,
@@ -345,9 +446,11 @@ async def send_followup(
         cli_backend=opts.cli_backend,
         model=opts.model,
         reasoning_effort=opts.reasoning_effort,
+        video_provider=opts.video_provider,
+        video_model=opts.video_model,
+        video_resolution=opts.video_resolution,
+        native_audio_mode=opts.native_audio_mode,
     )
-    has_artifacts = len(db.list_artifacts(project_id)) > 0
-    resolved_mode: RunMode = body.mode or ("render" if has_artifacts else "script")
     run = db.create_run(
         project_id=project_id,
         prompt=body.prompt.strip(),

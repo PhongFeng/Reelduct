@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import platform
 import shutil
 import socket
@@ -19,6 +20,7 @@ import websockets
 
 from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.base import VideoEngine
+from reelduct.agent.engines.native_multimodal.engine import NativeMultimodalEngine
 from reelduct.agent.engines.programmatic.engine import ProgrammaticVideoEngine
 from reelduct.agent.evolution import EvolutionMemory
 from reelduct.core.models import CliBackendInfo, CliModelOption, NodeCapabilities
@@ -111,8 +113,12 @@ class ReelductAgentDaemon:
     def __init__(self, config: AgentConfig, engines: dict[str, VideoEngine] | None = None) -> None:
         self.config = config
         self.memory = EvolutionMemory(config.memory_file)
+        supports_model_arg = os.environ.get("REELDUCT_QODER_VIDEOGEN_MODEL_ARG", "").strip() in ("1", "true", "yes")
         self.engines: dict[str, VideoEngine] = engines or {
             "programmatic_code": ProgrammaticVideoEngine(config, self.memory),
+            "native_multimodal": NativeMultimodalEngine(
+                config, self.memory, videogen_supports_model_arg=supports_model_arg
+            ),
         }
         self._busy_run_id: str | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
@@ -213,6 +219,77 @@ class ReelductAgentDaemon:
                     CliModelOption(id="Gemini 4 Hydrogen", label="Gemini 4 Hydrogen"),
                 ]
 
+        qoder_ok = False
+        qoder_auth = False
+        qoder_ver = ""
+        qoder_models: list[CliModelOption] = []
+        qoder_default_model = "Qwen4-Max"
+        qoder_resolved = (
+            self.config.qoder_bin
+            if Path(self.config.qoder_bin).is_file()
+            else shutil.which(self.config.qoder_bin, path=env.get("PATH"))
+        )
+        if qoder_resolved:
+            try:
+                p_qv = await asyncio.create_subprocess_exec(
+                    qoder_resolved,
+                    "--version",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                )
+                q_out, _ = await asyncio.wait_for(p_qv.communicate(), timeout=5)
+                if p_qv.returncode == 0:
+                    qoder_ok = True
+                    qoder_ver = q_out.decode("utf-8", errors="replace").strip().splitlines()[0][:60]
+            except Exception:
+                pass
+        if qoder_ok and qoder_resolved:
+            try:
+                p_qs = await asyncio.create_subprocess_exec(
+                    qoder_resolved,
+                    "status",
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    env=env,
+                )
+                s_out, _ = await asyncio.wait_for(p_qs.communicate(), timeout=6)
+                s_txt = s_out.decode("utf-8", errors="replace")
+                qoder_auth = p_qs.returncode == 0 and ("Username:" in s_txt or "Login Method:" in s_txt)
+            except Exception:
+                qoder_auth = False
+            if qoder_auth:
+                try:
+                    p_qm = await asyncio.create_subprocess_exec(
+                        qoder_resolved,
+                        "--list-models",
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        env=env,
+                    )
+                    m_out, _ = await asyncio.wait_for(p_qm.communicate(), timeout=8)
+                    if p_qm.returncode == 0:
+                        for line in m_out.decode("utf-8", errors="replace").splitlines():
+                            s = line.strip()
+                            if not s or s.upper() == "MODEL" or s.startswith(("-", "─")):
+                                continue
+                            if len(s) < 64 and not any(x.id == s for x in qoder_models):
+                                qoder_models.append(CliModelOption(id=s, label=s))
+                except Exception:
+                    pass
+            if not qoder_models:
+                qoder_models = [
+                    CliModelOption(id="Qwen4-Max", label="Qwen4-Max"),
+                    CliModelOption(id="Auto", label="Auto"),
+                    CliModelOption(id="DeepSeek-V4-Pro", label="DeepSeek-V4-Pro"),
+                    CliModelOption(id="MiniMax-M4", label="MiniMax-M4"),
+                ]
+            if not any(m.id == qoder_default_model for m in qoder_models):
+                qoder_default_model = qoder_models[0].id
+
+        qoder_videogen_ok = bool(qoder_ok and qoder_auth)
+        qoder_videogen_model_arg = os.environ.get("REELDUCT_QODER_VIDEOGEN_MODEL_ARG", "").strip() in ("1", "true", "yes")
+
         cli_backends = [
             CliBackendInfo(
                 id="codex",
@@ -236,6 +313,20 @@ class ReelductAgentDaemon:
                     ""
                     if (agy_ok and agy_auth)
                     else ("已在 Mac mini 安装 agy，需在终端执行一次 `agy login` 完成账号授权即可切换使用" if agy_ok else "尚未安装 agy CLI")
+                ),
+            ),
+            CliBackendInfo(
+                id="qoder",
+                label="Qoder CN CLI",
+                available=qoder_ok,
+                authenticated=qoder_auth,
+                version=qoder_ver,
+                default_model=qoder_default_model,
+                models=qoder_models,
+                hint=(
+                    ""
+                    if (qoder_ok and qoder_auth)
+                    else ("已在 Mac mini 安装 qoderclicn，需执行 `qoderclicn login` 完成登录" if qoder_ok else "Mac mini 未检测到 qoderclicn")
                 ),
             ),
         ]
@@ -277,6 +368,12 @@ class ReelductAgentDaemon:
             agy_available=agy_ok,
             agy_authenticated=agy_auth,
             agy_version=agy_ver,
+            qoder_available=qoder_ok,
+            qoder_authenticated=qoder_auth,
+            qoder_version=qoder_ver,
+            qoder_videogen_available=qoder_videogen_ok,
+            qoder_videogen_supports_model_arg=qoder_videogen_model_arg,
+            direct_video_api_configured=bool(self.config.video_api_key),
             cli_backends=cli_backends,
             tts_available=tts_ok,
             tts_model=tts_model,
@@ -409,6 +506,7 @@ class ReelductAgentDaemon:
                     mode="script",
                     codex_thread_id=result.codex_thread_id,
                     agy_conversation_id=result.agy_conversation_id,
+                    qoder_session_id=result.qoder_session_id,
                     cli_backend=result.cli_backend,
                     model_used=result.model_used,
                     assistant_summary=result.assistant_summary,
@@ -427,6 +525,7 @@ class ReelductAgentDaemon:
                 mode="render",
                 codex_thread_id=result.codex_thread_id,
                 agy_conversation_id=result.agy_conversation_id,
+                qoder_session_id=result.qoder_session_id,
                 cli_backend=result.cli_backend,
                 model_used=result.model_used,
                 assistant_summary=result.assistant_summary,

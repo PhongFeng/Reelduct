@@ -49,9 +49,9 @@ PARADIGMS: list[ParadigmSpec] = [
         strengths="写实度与想象力上限高，音画同步",
         limitations="有抽卡随机性、精确排版弱、算力贵",
         best_for="广告短片、影视概念、创意素材",
-        status="planned",
-        stack=["DiT Video Models", "Audio-Video Joint Diffusion"],
-        summary="端到端潜空间音画联合生成能力，面向高写实质感、影视概念与创意视觉镜头。",
+        status="active",
+        stack=["Qoder CN CLI", "Wan 3.0", "HappyWan", "FFmpeg"],
+        summary="由 Qoder 通用大模型先策划影视分镜脚本，导演审阅锁定后通过 Qoder Agent（Token Plan）或百炼 API Key 直连驱动 Wan / HappyWan 端到端音画成片。",
     ),
     ParadigmSpec(
         index=3,

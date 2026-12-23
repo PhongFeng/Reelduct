@@ -29,13 +29,38 @@ export interface AspectRatioSpec {
   label: string;
 }
 
+export interface NativeVideoModelSpec {
+  id: "happywan" | "happywan_prime" | "wan" | "wan_prime";
+  label: string;
+  family: "happywan" | "wan";
+  qoder_model_id: string;
+  dashscope_model_id: string;
+  max_duration_sec: number;
+  description: string;
+}
+
+export interface DirectApiPreset {
+  id: string;
+  label: string;
+  base_url: string;
+  description: string;
+}
+
+export interface VideoApiConfig {
+  configured: boolean;
+  masked_key: string;
+  preset: string;
+  base_url: string;
+  default_model_override: string;
+}
+
 export interface CliModelOption {
   id: string;
   label: string;
 }
 
 export interface CliBackendInfo {
-  id: "codex" | "antigravity";
+  id: "codex" | "antigravity" | "qoder";
   label: string;
   available: boolean;
   authenticated: boolean;
@@ -57,6 +82,12 @@ export interface NodeCapabilities {
   agy_available?: boolean;
   agy_authenticated?: boolean;
   agy_version?: string;
+  qoder_available?: boolean;
+  qoder_authenticated?: boolean;
+  qoder_version?: string;
+  qoder_videogen_available?: boolean;
+  qoder_videogen_supports_model_arg?: boolean;
+  direct_video_api_configured?: boolean;
   cli_backends?: CliBackendInfo[];
   tts_available: boolean;
   tts_model: string;
@@ -96,6 +127,11 @@ export interface StoryboardScene {
   title: string;
   narration: string;
   visual_plan?: string;
+  video_prompt?: string;
+  camera_motion?: string;
+  audio_cue?: string;
+  duration_sec?: number;
+  mode?: "text_to_video" | "first_frame_to_video" | "reference_to_video";
   voice?: string;
   language?: string;
   instruct?: string;
@@ -106,6 +142,11 @@ export interface StoryboardScene {
 export interface StoryboardDoc {
   title?: string;
   subtitle?: string;
+  paradigm?: string;
+  visual_style?: string;
+  audio_strategy?: string;
+  use_anchor_image?: boolean;
+  anchor_image_prompt?: string;
   theme?: Record<string, string>;
   scenes: StoryboardScene[];
   [key: string]: unknown;
@@ -119,11 +160,16 @@ export interface ProjectSummary {
   voice: string;
   language: string;
   voice_instruct: string;
-  cli_backend?: "codex" | "antigravity";
+  cli_backend?: "codex" | "antigravity" | "qoder";
   model?: string;
   reasoning_effort?: "low" | "medium" | "high";
+  video_provider?: "qoder_agent" | "direct_api";
+  video_model?: "happywan" | "happywan_prime" | "wan" | "wan_prime";
+  video_resolution?: "720P" | "1080P";
+  native_audio_mode?: "native_audio" | "tts_voiceover" | "silent";
   codex_thread_id: string | null;
   agy_conversation_id?: string | null;
+  qoder_session_id?: string | null;
   draft_storyboard?: StoryboardDoc | null;
   script_approved?: boolean;
   public_summary?: string;
@@ -201,6 +247,7 @@ export interface ShowcaseItem {
   tag?: string;
   cli_backend?: string;
   model_used?: string;
+  video_model?: string;
   summary: string;
   scenes?: Array<{ title: string; narration: string }>;
   version: number;
@@ -234,6 +281,9 @@ export interface StudioBootstrap {
   paradigms: ParadigmSpec[];
   voices: VoicePreset[];
   aspect_ratios: AspectRatioSpec[];
+  native_video_models: NativeVideoModelSpec[];
+  direct_api_presets: DirectApiPreset[];
+  video_api_config: VideoApiConfig;
   nodes: ComputeNode[];
   projects: ProjectSummary[];
   evolution_rules: EvolutionRule[];
@@ -244,9 +294,14 @@ export interface RunOptionsPayload {
   voice: string;
   language: string;
   voice_instruct: string;
-  cli_backend: "codex" | "antigravity";
+  cli_backend: "codex" | "antigravity" | "qoder";
   model: string;
   reasoning_effort: "low" | "medium" | "high";
+  video_provider?: "qoder_agent" | "direct_api";
+  video_model?: "happywan" | "happywan_prime" | "wan" | "wan_prime";
+  video_resolution?: "720P" | "1080P";
+  native_audio_mode?: "native_audio" | "tts_voiceover" | "silent";
+  direct_api_model_override?: string;
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -282,6 +337,18 @@ export const api = {
   publicShowcase: () =>
     apiFetch<{ items: ShowcaseItem[]; paradigms: ParadigmSpec[]; online_compute_count: number }>("/api/public/showcase"),
   studioBootstrap: () => apiFetch<StudioBootstrap>("/api/studio/bootstrap"),
+  getVideoApiSettings: () => apiFetch<{ video_api_config: VideoApiConfig }>("/api/studio/settings/video-api"),
+  updateVideoApiSettings: (payload: {
+    preset: string;
+    base_url: string;
+    api_key?: string;
+    clear_api_key?: boolean;
+    default_model_override?: string;
+  }) =>
+    apiFetch<{ video_api_config: VideoApiConfig }>("/api/studio/settings/video-api", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   listNodes: () => apiFetch<{ nodes: ComputeNode[] }>("/api/studio/nodes"),
   listProjects: () => apiFetch<{ projects: ProjectSummary[] }>("/api/studio/projects"),
   getProject: (id: string) => apiFetch<ProjectDetail>(`/api/studio/projects/${id}`),

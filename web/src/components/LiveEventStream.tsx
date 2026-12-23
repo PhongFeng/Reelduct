@@ -14,13 +14,20 @@ const STAGE_LABEL: Record<string, string> = {
   scripting: "脚本策划中",
   codex: "Agent 执行中",
   tts: "Qwen3-TTS 语音合成",
-  rendering: "Remotion + FFmpeg 渲染",
+  rendering: "视频生成与封装",
   qc: "确定性质量门禁",
   uploading: "上传成片",
   done: "已完成",
   failed: "失败",
   cancelled: "已中止",
 };
+
+function formatBackendLabel(cliBackend?: string): string {
+  if (cliBackend === "antigravity") return "Antigravity CLI";
+  if (cliBackend === "qoder") return "Qoder CN CLI";
+  if (cliBackend === "direct_api") return "API Key 直连";
+  return "Codex CLI";
+}
 
 export const LiveEventStream: React.FC<Props> = ({ run, events, onCancel }) => {
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -48,7 +55,7 @@ export const LiveEventStream: React.FC<Props> = ({ run, events, onCancel }) => {
           />
           <strong>{STAGE_LABEL[run.stage] || run.stage}</strong>
           <span className="badge badge-accent">
-            {run.cli_backend === "antigravity" ? "Antigravity CLI" : "Codex CLI"}
+            {formatBackendLabel(run.cli_backend)}
             {run.model_used ? ` · ${run.model_used}` : ""}
           </span>
           <span style={{ color: "var(--muted)", fontFamily: "var(--mono)" }}>{pct}%</span>

@@ -34,7 +34,7 @@ class RunEventMessage(BaseModel):
     run_id: str
     project_id: str
     stage: RunStage
-    kind: Literal["status", "codex", "command", "tts", "render", "qc", "upload", "log", "error"] = "log"
+    kind: Literal["status", "codex", "command", "tts", "videogen", "render", "qc", "upload", "log", "error"] = "log"
     title: str = ""
     detail: str = ""
     progress: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -48,6 +48,7 @@ class RunCompletedMessage(BaseModel):
     mode: RunMode = "render"
     codex_thread_id: str | None = None
     agy_conversation_id: str | None = None
+    qoder_session_id: str | None = None
     cli_backend: str = "codex"
     model_used: str = ""
     assistant_summary: str = ""
@@ -64,6 +65,7 @@ class RunFailedMessage(BaseModel):
     project_id: str
     codex_thread_id: str | None = None
     agy_conversation_id: str | None = None
+    qoder_session_id: str | None = None
     cli_backend: str = "codex"
     model_used: str = ""
     error: str
@@ -94,8 +96,10 @@ class RunDispatchMessage(BaseModel):
     is_followup: bool = False
     codex_thread_id: str | None = None
     agy_conversation_id: str | None = None
+    qoder_session_id: str | None = None
     approved_storyboard: dict[str, Any] | None = None
     options: GenerationOptions = Field(default_factory=GenerationOptions)
+    provider_credentials: dict[str, str] = Field(default_factory=dict)
     evolution_rules: list[dict[str, Any]] = Field(default_factory=list)
     conversation_context: list[dict[str, str]] = Field(default_factory=list)
 

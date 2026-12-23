@@ -74,12 +74,15 @@ export default function App() {
   }, [auth.authenticated]);
 
   const handleSelectParadigm = (code: string) => {
-    setSelectedParadigm(code);
     const spec = paradigms.find((p) => p.code === code);
     if (spec && spec.status !== "active") {
       setInspectParadigm(spec);
     } else {
+      setSelectedParadigm(code);
       setInspectParadigm(null);
+      if (auth.authenticated) {
+        setViewMode("studio");
+      }
     }
   };
 
@@ -111,10 +114,15 @@ export default function App() {
 
       {auth.authenticated && viewMode === "studio" && bootstrap ? (
         <StudioWorkspace
+          selectedParadigm={selectedParadigm}
+          onSelectParadigm={handleSelectParadigm}
           projects={bootstrap.projects}
           voices={bootstrap.voices}
           aspectRatios={bootstrap.aspect_ratios}
+          nativeVideoModels={bootstrap.native_video_models || []}
+          videoApiConfig={bootstrap.video_api_config}
           nodes={bootstrap.nodes}
+          onOpenNodeDrawer={() => setShowNodeDrawer(true)}
           onRefreshProjects={async () => {
             await loadStudio();
             await loadPublic();
@@ -144,8 +152,11 @@ export default function App() {
         <NodeStatusDrawer
           nodes={bootstrap.nodes}
           rules={bootstrap.evolution_rules}
+          directApiPresets={bootstrap.direct_api_presets || []}
+          videoApiConfig={bootstrap.video_api_config}
           onClose={() => setShowNodeDrawer(false)}
           onRulesChanged={() => void loadStudio()}
+          onVideoApiChanged={() => void loadStudio()}
         />
       )}
 
@@ -162,7 +173,7 @@ export default function App() {
               </button>
             </div>
             <span className="badge badge-amber" style={{ alignSelf: "flex-start" }}>
-              演进规划中 · 当前已上线「代码程序化视频」
+              演进规划中 · 当前已上线「代码程序化视频」与「原生多模态生成」
             </span>
             <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.65 }}>{inspectParadigm.summary}</p>
             <div className="kv-line">

@@ -228,6 +228,8 @@ class NodeHub:
                 proj_updates["codex_thread_id"] = msg.codex_thread_id
             if msg.agy_conversation_id:
                 proj_updates["agy_conversation_id"] = msg.agy_conversation_id
+            if msg.qoder_session_id:
+                proj_updates["qoder_session_id"] = msg.qoder_session_id
             if msg.storyboard is not None:
                 proj_updates["draft_storyboard"] = msg.storyboard
             if is_script:
@@ -303,6 +305,8 @@ class NodeHub:
                 proj_updates["codex_thread_id"] = msg.codex_thread_id
             if msg.agy_conversation_id:
                 proj_updates["agy_conversation_id"] = msg.agy_conversation_id
+            if msg.qoder_session_id:
+                proj_updates["qoder_session_id"] = msg.qoder_session_id
             self.db.update_project(msg.project_id, **proj_updates)
             self.db.add_message(msg.project_id, role="assistant", content=f"本次生成失败：{msg.error}", run_id=msg.run_id)
             ev = self.db.append_run_event(msg.run_id, stage="failed", kind="error", title="任务执行失败", detail=msg.error)
@@ -350,6 +354,19 @@ class NodeHub:
                     {"role": m["role"], "content": m["content"]}
                     for m in self.db.list_messages(project["id"])[-8:]
                 ]
+                run_opts = run["options"] or {}
+                provider_creds: dict[str, str] = {}
+                if (
+                    run["paradigm"] == "native_multimodal"
+                    and (run.get("mode") or "render") == "render"
+                    and run_opts.get("video_provider") == "direct_api"
+                ):
+                    vcfg = self.db.get_provider_setting("direct_video_api")
+                    if str(vcfg.get("api_key") or "").strip():
+                        provider_creds["api_key"] = str(vcfg["api_key"]).strip()
+                    if str(vcfg.get("base_url") or "").strip():
+                        provider_creds["base_url"] = str(vcfg["base_url"]).strip()
+
                 cmd = RunDispatchMessage(
                     run_id=run["id"],
                     project_id=project["id"],
@@ -360,8 +377,10 @@ class NodeHub:
                     is_followup=run["is_followup"],
                     codex_thread_id=run["codex_thread_id"] or project["codex_thread_id"],
                     agy_conversation_id=project.get("agy_conversation_id"),
+                    qoder_session_id=project.get("qoder_session_id"),
                     approved_storyboard=project.get("draft_storyboard") if (run.get("mode") == "render") else None,
-                    options=run["options"],
+                    options=run_opts,
+                    provider_credentials=provider_creds,
                     evolution_rules=self.db.list_evolution_rules(enabled_only=True),
                     conversation_context=history,
                 )

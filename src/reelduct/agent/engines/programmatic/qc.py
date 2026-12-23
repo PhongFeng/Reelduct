@@ -29,6 +29,8 @@ def inspect_video_qc(
     video_path: Path,
     *,
     expected_aspect_ratio: AspectRatio = "16:9",
+    expected_width: int | None = None,
+    expected_height: int | None = None,
     env: dict[str, str] | None = None,
     min_duration_sec: float = 2.0,
 ) -> QCReport:
@@ -98,9 +100,13 @@ def inspect_video_qc(
             issues.append(f"Expected h264 video codec, got {v_codec!r}")
         if pix_fmt and pix_fmt != "yuv420p":
             issues.append(f"Expected yuv420p pixel format for browser playback, got {pix_fmt!r}")
-        spec = ASPECT_RATIOS.get(expected_aspect_ratio)
-        if spec and (width != spec.width or height != spec.height):
-            issues.append(f"Expected resolution {spec.width}x{spec.height}, got {width}x{height}")
+        if expected_width and expected_height:
+            if width != expected_width or height != expected_height:
+                issues.append(f"Expected resolution {expected_width}x{expected_height}, got {width}x{height}")
+        else:
+            spec = ASPECT_RATIOS.get(expected_aspect_ratio)
+            if spec and (width != spec.width or height != spec.height):
+                issues.append(f"Expected resolution {spec.width}x{spec.height}, got {width}x{height}")
 
     has_audio = a_stream is not None
     a_codec = str(a_stream.get("codec_name") or "") if a_stream else ""

@@ -7,8 +7,12 @@ from pydantic import BaseModel, Field
 
 
 AspectRatio = Literal["16:9", "9:16", "3:4"]
-CliBackend = Literal["codex", "antigravity"]
+CliBackend = Literal["codex", "antigravity", "qoder"]
 ReasoningEffort = Literal["low", "medium", "high"]
+VideoProvider = Literal["qoder_agent", "direct_api"]
+NativeVideoModel = Literal["happywan", "happywan_prime", "wan", "wan_prime"]
+VideoResolutionTier = Literal["720P", "1080P"]
+NativeAudioMode = Literal["native_audio", "tts_voiceover", "silent"]
 RunMode = Literal["script", "render"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 RunStage = Literal[
@@ -61,6 +65,87 @@ QWEN3_VOICES: list[VoicePreset] = [
 ]
 
 
+class NativeVideoModelSpec(BaseModel):
+    id: NativeVideoModel
+    label: str
+    family: Literal["happywan", "wan"]
+    qoder_model_id: str
+    dashscope_model_id: str
+    max_duration_sec: int
+    description: str
+
+
+NATIVE_VIDEO_MODELS: list[NativeVideoModelSpec] = [
+    NativeVideoModelSpec(
+        id="happywan",
+        label="HappyWan · 旗舰全能音画",
+        family="happywan",
+        qoder_model_id="video_happywan",
+        dashscope_model_id="happywan",
+        max_duration_sec=45,
+        description="原生音画同步与多镜头叙事表现优异，支持长镜头直出",
+    ),
+    NativeVideoModelSpec(
+        id="happywan_prime",
+        label="HappyWan Prime · 精修电影版",
+        family="happywan",
+        qoder_model_id="video_happywan_prime",
+        dashscope_model_id="happywan-prime",
+        max_duration_sec=45,
+        description="更高画质保真与复杂镜头一致性，适合高质感广告与品牌短片",
+    ),
+    NativeVideoModelSpec(
+        id="wan",
+        label="Wan 3.0 · 通用均衡版",
+        family="wan",
+        qoder_model_id="video_wan",
+        dashscope_model_id="wan3.0-video",
+        max_duration_sec=30,
+        description="通义万相 3.0 主力文生/图生视频模型，均衡高效",
+    ),
+    NativeVideoModelSpec(
+        id="wan_prime",
+        label="Wan 3.0 Prime · 高清增强版",
+        family="wan",
+        qoder_model_id="video_wan_prime",
+        dashscope_model_id="wan3.0-video-prime",
+        max_duration_sec=30,
+        description="通义万相 3.0 高精版本，光影与细节表现更扎实",
+    ),
+]
+
+NATIVE_VIDEO_MODEL_BY_ID: dict[str, NativeVideoModelSpec] = {m.id: m for m in NATIVE_VIDEO_MODELS}
+
+
+class DirectApiPreset(BaseModel):
+    id: str
+    label: str
+    base_url: str
+    description: str
+
+
+DIRECT_API_PRESETS: list[DirectApiPreset] = [
+    DirectApiPreset(
+        id="token_plan_cn",
+        label="阿里云百炼 Token Plan（北京）",
+        base_url="https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1",
+        description="使用 Token Plan 专属 sk-sp- API Key，消耗套餐 Credits",
+    ),
+    DirectApiPreset(
+        id="dashscope_cn",
+        label="阿里云百炼标准 API（北京）",
+        base_url="https://dashscope.aliyuncs.com/api/v1",
+        description="使用阿里云百炼按量付费 DashScope API Key",
+    ),
+    DirectApiPreset(
+        id="custom",
+        label="自定义兼容端点",
+        base_url="",
+        description="填写自定义业务空间或兼容 DashScope 异步视频合成接口的 Base URL",
+    ),
+]
+
+
 class CliModelOption(BaseModel):
     id: str
     label: str
@@ -88,6 +173,12 @@ class GenerationOptions(BaseModel):
     cli_backend: CliBackend = "codex"
     model: str = ""
     reasoning_effort: ReasoningEffort = "medium"
+    # Native multimodal generation options
+    video_provider: VideoProvider = "qoder_agent"
+    video_model: NativeVideoModel = "happywan"
+    video_resolution: VideoResolutionTier = "720P"
+    native_audio_mode: NativeAudioMode = "native_audio"
+    direct_api_model_override: str = ""
 
 
 class NodeCapabilities(BaseModel):
@@ -102,6 +193,12 @@ class NodeCapabilities(BaseModel):
     agy_available: bool = False
     agy_authenticated: bool = False
     agy_version: str = ""
+    qoder_available: bool = False
+    qoder_authenticated: bool = False
+    qoder_version: str = ""
+    qoder_videogen_available: bool = False
+    qoder_videogen_supports_model_arg: bool = False
+    direct_video_api_configured: bool = False
     cli_backends: list[CliBackendInfo] = Field(default_factory=list)
     tts_available: bool = False
     tts_model: str = ""

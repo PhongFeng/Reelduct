@@ -65,6 +65,7 @@ async def public_showcase(request: Request) -> dict[str, object]:
                 "tag": proj.get("public_tag") or "产品演示",
                 "cli_backend": (run.get("cli_backend") if run else "") or proj.get("cli_backend") or "codex",
                 "model_used": (run.get("model_used") if run else "") or proj.get("model") or "",
+                "video_model": proj.get("video_model") if proj["paradigm"] == "native_multimodal" else "",
                 "summary": proj.get("public_summary") or (run.get("assistant_summary") if run else "") or "",
                 "scenes": scenes_preview,
                 "version": art["version"],
