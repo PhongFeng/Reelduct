@@ -1,4 +1,4 @@
-"""Registry of Reelduct's 6 video production paradigms (active paradigm first)."""
+"""Registry of Reelduct's 5 video production paradigms (active paradigms first)."""
 from __future__ import annotations
 
 from typing import Literal
@@ -55,21 +55,6 @@ PARADIGMS: list[ParadigmSpec] = [
     ),
     ParadigmSpec(
         index=3,
-        code="world_model",
-        name="世界模型",
-        name_en="World Models",
-        layer="底层生成",
-        llm_role="物理仿真引擎",
-        pixel_source="实时视频流 / 3D 空间表达",
-        strengths="物理规律、空间持久性、实时可交互",
-        limitations="算力开销大、长程保真仍在演进",
-        best_for="游戏原型、具身智能训练、交互体验",
-        status="planned",
-        stack=["Interactive World Simulator", "3DGS / Neural Physics"],
-        summary="具备物理一致性与空间持久性的实时交互仿真引擎，服务于三维空间叙事与交互原型。",
-    ),
-    ParadigmSpec(
-        index=4,
         code="video_editing",
         name="视频编辑/增强",
         name_en="Video Editing & Enhancement",
@@ -84,7 +69,7 @@ PARADIGMS: list[ParadigmSpec] = [
         summary="面向实拍素材的条件化重绘、重打光、去杂物与画质增强后期管线。",
     ),
     ParadigmSpec(
-        index=5,
+        index=4,
         code="agent_orchestration",
         name="MCP / Agent 编排",
         name_en="MCP / Agent Orchestration",
@@ -99,7 +84,7 @@ PARADIGMS: list[ParadigmSpec] = [
         summary="上层导演与调度中枢，自动编排多种生成引擎与非线性剪辑器交付完整长视频。",
     ),
     ParadigmSpec(
-        index=6,
+        index=5,
         code="digital_human",
         name="数字人/驱动生成",
         name_en="Digital Human & Avatar",

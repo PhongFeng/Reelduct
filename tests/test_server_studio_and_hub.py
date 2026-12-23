@@ -56,7 +56,7 @@ def test_full_node_ws_dispatch_upload_and_followup(tmp_path: Path):
             assert len(nodes) == 1 and nodes[0]["online"] is True
 
             # Reject inactive paradigm cleanly
-            bad_p = client.post("/api/studio/projects", json={"prompt": "test", "paradigm": "world_model"})
+            bad_p = client.post("/api/studio/projects", json={"prompt": "test", "paradigm": "video_editing"})
             assert bad_p.status_code == 400
 
             # Create project -> defaults to stage 1 script mode and dispatches immediately

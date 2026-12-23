@@ -38,7 +38,7 @@ def test_fail_closed_public_vs_studio_boundaries(tmp_path: Path):
         assert client.get("/api/health").status_code == 200
         pub = client.get("/api/public/showcase")
         assert pub.status_code == 200
-        assert len(pub.json()["paradigms"]) == 6
+        assert len(pub.json()["paradigms"]) == 5
         assert pub.json()["items"] == []
 
         me = client.get("/api/auth/me").json()

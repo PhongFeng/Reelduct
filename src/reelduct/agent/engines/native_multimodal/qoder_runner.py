@@ -27,6 +27,8 @@ class QoderRunResult:
     video_ids: list[str] = field(default_factory=list)
     video_urls: list[str] = field(default_factory=list)
     is_error: bool = False
+    error_code: str = ""
+    error_message: str = ""
 
 
 def parse_qoder_json_line(line: str) -> dict[str, Any] | None:
@@ -260,17 +262,30 @@ async def run_qoder_exec(
                     result.last_message = res_text
                     _extract_video_hints(res_text, result.video_ids, result.video_urls)
                 result.is_error = bool(ev.get("is_error"))
+                result.error_code = str(ev.get("error_code") or "")
+                errs = ev.get("errors")
+                err_detail = ""
+                if isinstance(errs, list) and errs:
+                    err_detail = "; ".join(str(x) for x in errs)
+                elif ev.get("error_message"):
+                    err_detail = str(ev.get("error_message"))
+                if err_detail:
+                    result.error_message = err_detail[:500]
                 try:
                     result.total_credits = float(ev.get("total_credits") or 0.0)
                 except (TypeError, ValueError):
                     pass
                 await emit(
                     stage_label,
-                    "status",
+                    "error" if result.is_error else "status",
                     "Qoder 执行阶段完成" if not result.is_error else "Qoder 返回异常",
-                    f"credits={result.total_credits:.3f}" if result.total_credits else (res_text[:200] or "done"),
+                    (
+                        err_detail[:240]
+                        if (result.is_error and err_detail)
+                        else (f"credits={result.total_credits:.3f}" if result.total_credits else (res_text[:200] or "done"))
+                    ),
                     None,
-                    {"credits": result.total_credits, "is_error": result.is_error},
+                    {"credits": result.total_credits, "is_error": result.is_error, "error_code": result.error_code},
                 )
     finally:
         cancel_task.cancel()

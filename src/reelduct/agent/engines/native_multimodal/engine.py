@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -343,7 +345,81 @@ class NativeMultimodalEngine(VideoEngine):
                 f"最后回报：{mask_secret_text(last_msg or q_res.stderr_tail)[:300]}"
             )
 
-        return ordered_clips, session_id, last_msg
+        return ordered_clips
+
+    async def _generate_script_via_token_plan_llm(
+        self,
+        *,
+        ws: Path,
+        prompt: str,
+        preferred_model: str,
+        api_key: str,
+        base_url: str,
+        emit: EmitFn,
+    ) -> tuple[dict[str, Any], str]:
+        """Fallback OpenAI-compatible script generation using configured Token Plan / DashScope key."""
+        parsed = urlparse(base_url.strip() or DEFAULT_DIRECT_API_BASE_URL)
+        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else "https://token-plan.cn-beijing.maas.aliyuncs.com"
+        chat_url = f"{origin}/compatible-mode/v1/chat/completions"
+
+        candidates: list[str] = []
+        pref_norm = preferred_model.strip().lower()
+        if pref_norm and pref_norm not in ("auto", "fast"):
+            candidates.append(pref_norm)
+        for fallback in ("qwen3.5-plus", "qwen-max", "qwen3-max", "qwen-plus"):
+            if fallback not in candidates:
+                candidates.append(fallback)
+
+        sys_msg = (
+            "你是 Reelduct 首席视觉导演。请严格仅输出一个合法的 JSON 对象（不要用 markdown 代码块外的多余文字），"
+            "字段必须完全符合用户提示中要求写入 storyboard.json 的标准结构，包含非空 scenes 数组。"
+        )
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        last_err = ""
+
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            for model_id in candidates:
+                await emit(
+                    "scripting",
+                    "status",
+                    f"使用 Token Plan 通用大模型策划脚本 ({model_id})",
+                    "自动切换至已配置的 Token Plan 兼容接口",
+                    0.45,
+                    {"cli_backend": "direct_api", "model": model_id},
+                )
+                try:
+                    resp = await client.post(
+                        chat_url,
+                        headers=headers,
+                        json={
+                            "model": model_id,
+                            "messages": [
+                                {"role": "system", "content": sys_msg},
+                                {"role": "user", "content": prompt},
+                            ],
+                            "temperature": 0.7,
+                        },
+                    )
+                    if resp.status_code >= 400:
+                        last_err = mask_secret_text(f"HTTP {resp.status_code}: {resp.text[:240]}")
+                        continue
+                    data = resp.json()
+                    content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                    m = re.search(r"\{[\s\S]*\}", content)
+                    if not m:
+                        last_err = "模型未返回 JSON 对象"
+                        continue
+                    sb_obj = json.loads(m.group(0))
+                    sb_path = ws / "storyboard.json"
+                    sb_path.write_text(json.dumps(sb_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+                    valid, err = _validate_native_storyboard(sb_path)
+                    if valid is not None:
+                        return valid, model_id
+                    last_err = err
+                except Exception as exc:
+                    last_err = mask_secret_text(str(exc))
+
+        raise RuntimeError(f"Token Plan 通用大模型分镜策划失败：{last_err}"), session_id, last_msg
 
     async def _run_direct_api_generation(
         self,
@@ -424,6 +500,80 @@ class NativeMultimodalEngine(VideoEngine):
 
         return ordered_clips
 
+    async def _generate_script_via_token_plan_llm(
+        self,
+        *,
+        ws: Path,
+        prompt: str,
+        preferred_model: str,
+        api_key: str,
+        base_url: str,
+        emit: EmitFn,
+    ) -> tuple[dict[str, Any], str]:
+        """Fallback OpenAI-compatible script generation using configured Token Plan / DashScope key."""
+        parsed = urlparse(base_url.strip() or DEFAULT_DIRECT_API_BASE_URL)
+        origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.scheme and parsed.netloc else "https://token-plan.cn-beijing.maas.aliyuncs.com"
+        chat_url = f"{origin}/compatible-mode/v1/chat/completions"
+
+        candidates: list[str] = []
+        pref_norm = preferred_model.strip().lower()
+        if pref_norm and pref_norm not in ("auto", "fast"):
+            candidates.append(pref_norm)
+        for fallback in ("qwen3.5-plus", "qwen-max", "qwen3-max", "qwen-plus"):
+            if fallback not in candidates:
+                candidates.append(fallback)
+
+        sys_msg = (
+            "你是 Reelduct 首席视觉导演。请严格仅输出一个合法的 JSON 对象（不要用 markdown 代码块外的多余文字），"
+            "字段必须完全符合用户提示中要求写入 storyboard.json 的标准结构，包含非空 scenes 数组。"
+        )
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        last_err = ""
+
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            for model_id in candidates:
+                await emit(
+                    "scripting",
+                    "status",
+                    f"使用 Token Plan 通用大模型策划脚本 ({model_id})",
+                    "自动切换至已配置的 Token Plan 兼容接口",
+                    0.45,
+                    {"cli_backend": "direct_api", "model": model_id},
+                )
+                try:
+                    resp = await client.post(
+                        chat_url,
+                        headers=headers,
+                        json={
+                            "model": model_id,
+                            "messages": [
+                                {"role": "system", "content": sys_msg},
+                                {"role": "user", "content": prompt},
+                            ],
+                            "temperature": 0.7,
+                        },
+                    )
+                    if resp.status_code >= 400:
+                        last_err = mask_secret_text(f"HTTP {resp.status_code}: {resp.text[:240]}")
+                        continue
+                    data = resp.json()
+                    content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+                    m = re.search(r"\{[\s\S]*\}", content)
+                    if not m:
+                        last_err = "模型未返回 JSON 对象"
+                        continue
+                    sb_obj = json.loads(m.group(0))
+                    sb_path = ws / "storyboard.json"
+                    sb_path.write_text(json.dumps(sb_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+                    valid, err = _validate_native_storyboard(sb_path)
+                    if valid is not None:
+                        return valid, model_id
+                    last_err = err
+                except Exception as exc:
+                    last_err = mask_secret_text(str(exc))
+
+        raise RuntimeError(f"Token Plan 通用大模型分镜策划失败：{last_err}")
+
     async def execute(
         self,
         dispatch: RunDispatchMessage,
@@ -466,6 +616,45 @@ class NativeMultimodalEngine(VideoEngine):
             )
             sb_path = ws / "storyboard.json"
             sb_data, err = _validate_native_storyboard(sb_path)
+            used_backend = "qoder"
+            used_model = qoder_llm
+
+            # If Qoder CN CLI returned 403 / quota error 112 and Token Plan API key is available, fallback seamlessly
+            qoder_quota_err = q_res.is_error and (
+                q_res.error_code == "112"
+                or "403" in q_res.error_message
+                or "pricing" in q_res.error_message.lower()
+                or "403" in q_res.last_message
+            )
+            creds = dispatch.provider_credentials or {}
+            fallback_key = (creds.get("api_key") or self.config.video_api_key or "").strip()
+            fallback_base = (creds.get("base_url") or self.config.video_api_base_url or DEFAULT_DIRECT_API_BASE_URL).strip()
+
+            if sb_data is None and qoder_quota_err:
+                if fallback_key:
+                    await emit(
+                        "scripting",
+                        "status",
+                        "Qoder CN 账户额度不足，自动切至 Token Plan 通用大模型",
+                        "使用已配置的 sk-sp API Key 继续完成分镜脚本策划",
+                        0.38,
+                        None,
+                    )
+                    sb_data, used_model = await self._generate_script_via_token_plan_llm(
+                        ws=ws,
+                        prompt=prompt,
+                        preferred_model=qoder_llm,
+                        api_key=fallback_key,
+                        base_url=fallback_base,
+                        emit=emit,
+                    )
+                    used_backend = "direct_api"
+                else:
+                    raise RuntimeError(
+                        "Qoder CN CLI 返回 HTTP 403 / 额度不足（error_code=112）。"
+                        "请充值 Qoder CN 套餐，或在右上角「算力节点与配置」填入阿里云百炼 Token Plan API Key（sk-sp-...）自动接管。"
+                    )
+
             if sb_data is None:
                 await emit("scripting", "status", "脚本校验自动修正", err, 0.72, None)
                 repair_res = await run_qoder_exec(
@@ -494,17 +683,18 @@ class NativeMultimodalEngine(VideoEngine):
 
             shot_count = len(sb_data.get("scenes") or [])
             total_planned = sum(int(s.get("duration_sec") or 5) for s in (sb_data.get("scenes") or []))
-            summary = q_res.last_message.strip() or (
-                f"已完成原生多模态分镜策划（共 {shot_count} 镜，预计约 {total_planned} 秒）。请在右侧审阅或编辑每个镜头的画面提示词与秒数，满意后点击「审批并生成视频」。"
+            summary = (
+                (q_res.last_message.strip() if used_backend == "qoder" else "")
+                or f"已完成原生多模态分镜策划（共 {shot_count} 镜，预计约 {total_planned} 秒）。请在右侧审阅或编辑每个镜头的画面提示词与秒数，满意后点击「审批并生成视频」。"
             )
             return EngineResult(
                 mode="script",
                 storyboard_path=sb_path,
                 storyboard=sb_data,
                 assistant_summary=summary,
-                qoder_session_id=q_res.session_id,
-                cli_backend="qoder",
-                model_used=qoder_llm,
+                qoder_session_id=q_res.session_id if used_backend == "qoder" else None,
+                cli_backend=used_backend,
+                model_used=used_model,
             )
 
         # ============================================================== STAGE 2: RENDER (Wan / HappyWan)

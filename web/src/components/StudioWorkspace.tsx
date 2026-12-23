@@ -153,7 +153,15 @@ export const StudioWorkspace: React.FC<Props> = ({
   onOpenNodeDrawer,
   onRefreshProjects,
 }) => {
-  const [selectedId, setSelectedId] = useState<string | null>(projects[0]?.id ?? null);
+  const filteredProjects = useMemo(
+    () => projects.filter((p) => p.paradigm === selectedParadigm),
+    [projects, selectedParadigm]
+  );
+
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    const first = projects.find((p) => p.paradigm === selectedParadigm);
+    return first?.id ?? null;
+  });
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [liveEvents, setLiveEvents] = useState<RunEvent[]>([]);
   const [prompt, setPrompt] = useState("");
@@ -168,7 +176,9 @@ export const StudioWorkspace: React.FC<Props> = ({
 
   // Native Multimodal state
   const [qoderModel, setQoderModel] = useState("Qwen4-Max");
-  const [videoProvider, setVideoProvider] = useState<"qoder_agent" | "direct_api">("qoder_agent");
+  const [videoProvider, setVideoProvider] = useState<"qoder_agent" | "direct_api">(() =>
+    videoApiConfig?.configured ? "direct_api" : "qoder_agent"
+  );
   const [videoModel, setVideoModel] = useState<"happywan" | "happywan_prime" | "wan" | "wan_prime">("happywan");
   const [videoResolution, setVideoResolution] = useState<"720P" | "1080P">("720P");
   const [nativeAudioMode, setNativeAudioMode] = useState<"native_audio" | "tts_voiceover" | "silent">("native_audio");
@@ -222,22 +232,19 @@ export const StudioWorkspace: React.FC<Props> = ({
     videoApiConfig?.configured || nodes.some((n) => n.online && n.capabilities?.direct_video_api_configured)
   );
 
-  // When user explicitly clicks another active paradigm in the top bar while viewing a project of a different paradigm,
-  // switch immediately to the new-project composer for that paradigm.
+  // Keep left-rail selection strictly isolated to the currently active paradigm
   useEffect(() => {
-    if (
-      (selectedParadigm === "programmatic_code" || selectedParadigm === "native_multimodal") &&
-      detail &&
-      detail.project.paradigm !== selectedParadigm
-    ) {
-      setSelectedId(null);
+    if (selectedParadigm !== "programmatic_code" && selectedParadigm !== "native_multimodal") return;
+    const belongs = selectedId ? filteredProjects.some((p) => p.id === selectedId) : false;
+    if (!belongs) {
+      setSelectedId(filteredProjects[0]?.id ?? null);
       setDetail(null);
       setLiveEvents([]);
       setDraftDoc(null);
       setEditingScript(false);
       setError("");
     }
-  }, [selectedParadigm]);
+  }, [selectedParadigm, projects]);
 
   const loadDetail = async (pid: string) => {
     try {
@@ -559,7 +566,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           className={`mobile-tab ${mobilePane === "projects" ? "active" : ""}`}
           onClick={() => setMobilePane("projects")}
         >
-          项目 ({projects.length})
+          项目 ({filteredProjects.length})
         </button>
         <button
           className={`mobile-tab ${mobilePane === "chat" ? "active" : ""}`}
@@ -595,12 +602,12 @@ export const StudioWorkspace: React.FC<Props> = ({
             </button>
           </div>
           <div className="pane-body">
-            {projects.length === 0 ? (
+            {filteredProjects.length === 0 ? (
               <div className="empty-state" style={{ padding: 20, fontSize: 12.5 }}>
-                尚无视频项目，选择范式并输入创意主题即可生成分镜脚本。
+                当前范式尚无视频项目，点击「新建」或在右侧输入创意即可开始。
               </div>
             ) : (
-              projects.map((p) => {
+              filteredProjects.map((p) => {
                 const sm = PROJECT_STATUS_META[p.status] || PROJECT_STATUS_META.idle;
                 const isProjNative = p.paradigm === "native_multimodal";
                 return (
@@ -659,31 +666,6 @@ export const StudioWorkspace: React.FC<Props> = ({
               >
                 {detail ? detail.project.title : isNative ? "新建原生多模态视频" : "新建代码程序化视频"}
               </strong>
-              {!detail && (
-                <div style={{ display: "flex", gap: 4 }}>
-                  <button
-                    type="button"
-                    className={`filter-pill ${!isNative ? "active" : ""}`}
-                    style={{ padding: "2px 8px", fontSize: 11 }}
-                    onClick={() => onSelectParadigm("programmatic_code")}
-                  >
-                    代码程序化
-                  </button>
-                  <button
-                    type="button"
-                    className={`filter-pill ${isNative ? "active" : ""}`}
-                    style={{ padding: "2px 8px", fontSize: 11 }}
-                    onClick={() => onSelectParadigm("native_multimodal")}
-                  >
-                    原生多模态
-                  </button>
-                </div>
-              )}
-              {detail && (
-                <span className="badge badge-accent">
-                  {isNative ? "原生多模态" : "代码程序化"}
-                </span>
-              )}
               {statusMeta && (
                 <span className={`badge ${statusMeta.badge}`}>{statusMeta.label}</span>
               )}

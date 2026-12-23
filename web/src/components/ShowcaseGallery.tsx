@@ -53,7 +53,7 @@ const CORE_VALUES = [
   {
     icon: Layers,
     title: "多范式融合 · 持续自进化",
-    desc: "面向六大视频生产范式统一演进，并持续沉淀视觉规范、节奏偏好与工程经验，让每一条新作都更懂你的审美。",
+    desc: "面向五大视频生产范式统一演进，并持续沉淀视觉规范、节奏偏好与工程经验，让每一条新作都更懂你的审美。",
   },
 ];
 
@@ -329,13 +329,13 @@ export const ShowcaseGallery: React.FC<Props> = ({
           </div>
         </section>
 
-        {/* 5. Six Video Production Paradigms (no numbers, programmatic_code first) */}
+        {/* 5. Five Video Production Paradigms (no numbers, active paradigms first) */}
         <section id="paradigms" className="section-block">
           <div className="section-head">
             <div>
-              <h2 className="section-title">六大视频制作范式架构</h2>
+              <h2 className="section-title">五大视频制作范式架构</h2>
               <p className="section-sub">
-                以「代码程序化视频」为首个生产级引擎，面向多模态视频生成全栈持续扩展
+                已上线「代码程序化视频」与「原生多模态生成」双引擎，面向全栈视频生产持续扩展
               </p>
             </div>
           </div>
