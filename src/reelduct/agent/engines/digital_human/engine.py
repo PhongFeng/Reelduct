@@ -28,6 +28,7 @@ from reelduct.agent.engines.digital_human.prompts import (
     build_digital_human_execution_prompt,
 )
 from reelduct.agent.engines.programmatic.qc import inspect_video_qc
+from reelduct.agent.engines.video_editing.downloaders import pull_uploaded_video
 from reelduct.agent.evolution import EvolutionMemory
 from reelduct.core.models import GenerationOptions
 from reelduct.core.protocol import RunDispatchMessage
@@ -181,7 +182,6 @@ class DigitalHumanEngine(VideoEngine):
             "--gpu-backend",
             "metal",
             "-noaudio",
-            "--factory-startup",
             "--python",
             str(worker_script),
             "--",
@@ -192,6 +192,8 @@ class DigitalHumanEngine(VideoEngine):
         ]
         if load_blend and load_blend.is_file():
             cmd.extend(["--load-blend", str(load_blend)])
+        else:
+            cmd.append("--clean-scene")
 
         worker_log = (workspace / "blender_worker.log").open("wb")
         proc = await asyncio.create_subprocess_exec(
@@ -280,11 +282,16 @@ class DigitalHumanEngine(VideoEngine):
             "voice": opts.voice,
             "language": opts.language,
             "voice_instruct": opts.voice_instruct,
+            "avatar_type": opts.avatar_type,
             "avatar_id": avatar_id,
+            "avatar_upload_id": opts.avatar_upload_id,
+            "avatar_upload_filename": opts.avatar_upload_filename,
+            "avatar_upload_local_path": "",
             "avatar_create_prompt": opts.avatar_create_prompt,
             "avatar_gender": opts.avatar_gender,
             "avatar_outfit": opts.avatar_outfit,
             "dh_scene_template": opts.dh_scene_template,
+            "dh_backdrop_mode": opts.dh_backdrop_mode,
             "dh_scene_prompt": opts.dh_scene_prompt,
             "dh_framing": opts.dh_framing,
             "dh_render_engine": opts.dh_render_engine,
@@ -389,7 +396,24 @@ class DigitalHumanEngine(VideoEngine):
 
         avatar_exists = store.has_avatar(avatar_id)
         force_recreate = bool(opts.avatar_create_prompt.strip() and not avatar_exists)
-        if not avatar_exists:
+        uploaded_avatar_local = ""
+        if opts.avatar_upload_id.strip():
+            up_dir = ws / "uploads"
+            up_dir.mkdir(parents=True, exist_ok=True)
+            await emit("avatar", "avatar", "拉取自定义 3D 数字人模型", f"upload_id={opts.avatar_upload_id} ({opts.avatar_upload_filename or 'avatar.vrm'})", 0.05, None)
+            dl_res = await pull_uploaded_video(
+                config=self.config,
+                upload_id=opts.avatar_upload_id.strip(),
+                dest_dir=up_dir,
+                filename_hint=opts.avatar_upload_filename or f"{opts.avatar_upload_id}.vrm",
+                emit=emit,
+                cancel_event=cancel_event,
+            )
+            uploaded_avatar_local = str(dl_res.local_path)
+            proj_cfg["avatar_upload_local_path"] = uploaded_avatar_local
+            (ws / "project.config.json").write_text(json.dumps(proj_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        if not avatar_exists and opts.avatar_type == "gnm_legacy":
             await emit("avatar", "avatar", "校验 Google GNM v4 权重缓存", f"检查 {self.config.gnm_cache_dir}/v4_0...", 0.06, None)
             await asyncio.to_thread(ensure_gnm_v4_weights, self.config.gnm_cache_dir)
 
@@ -453,12 +477,19 @@ class DigitalHumanEngine(VideoEngine):
 
         tail_task = asyncio.create_task(_tail_mcp_events())
         try:
+            api_key = str((dispatch.provider_credentials or {}).get("api_key") or self.config.video_api_key or "").strip()
+            api_base = str((dispatch.provider_credentials or {}).get("base_url") or self.config.video_api_base_url or "").strip()
             mcp_env: dict[str, str] = {
                 "REELDUCT_TTS_URL": self.config.tts_url,
                 "REELDUCT_AGENT_HOME": str(self.config.agent_home),
                 "REELDUCT_GNM_CACHE_DIR": str(self.config.gnm_cache_dir),
                 "REELDUCT_AVATARS_DIR": str(self.config.avatars_dir),
                 "REELDUCT_SCENES_DIR": str(self.config.scenes_dir),
+                "REELDUCT_BLENDER_USER_DIR": str(self.config.blender_user_dir),
+                "REELDUCT_HDRI_CACHE_DIR": str(self.config.hdri_cache_dir),
+                "REELDUCT_VRM_CACHE_DIR": str(self.config.vrm_cache_dir),
+                "REELDUCT_VIDEO_API_KEY": api_key,
+                "REELDUCT_VIDEO_API_BASE_URL": api_base,
             }
             mcp_spec = McpServerSpec(
                 name="reelduct_digital_human",
@@ -512,7 +543,13 @@ class DigitalHumanEngine(VideoEngine):
                     av = store.get_avatar(avatar_id)
                     if av:
                         await rpc.call("dh_load_avatar", {"blend_path": av["blend_path"]})
-                    else:
+                    elif uploaded_avatar_local:
+                        await rpc.call(
+                            "dh_import_avatar",
+                            {"asset_path": uploaded_avatar_local, "avatar_id": avatar_id, "avatar_type": "custom_upload"},
+                            timeout=120.0,
+                        )
+                    elif opts.avatar_type == "gnm_legacy":
                         await rpc.call(
                             "dh_build_gnm_avatar",
                             {
@@ -521,6 +558,34 @@ class DigitalHumanEngine(VideoEngine):
                                 "gender": opts.avatar_gender,
                             },
                         )
+                    else:
+                        await rpc.call(
+                            "dh_create_mpfb_avatar",
+                            {
+                                "avatar_id": avatar_id,
+                                "gender": opts.avatar_gender,
+                                "outfit": opts.avatar_outfit,
+                                "style_hint": opts.avatar_create_prompt,
+                            },
+                            timeout=120.0,
+                        )
+                bg_p = store.get_scene_backdrop(opts.dh_scene_template) or store.get_scene_backdrop("tech_studio")
+                if bg_p and "Studio_Backdrop_Cyclorama" not in {o.get("name") for o in (scene_info.get("objects") or [])}:
+                    await rpc.call(
+                        "dh_setup_virtual_studio",
+                        {
+                            "template": opts.dh_scene_template if opts.dh_scene_template != "custom" else "tech_studio",
+                            "backdrop_image_path": str(bg_p),
+                            "hdri_dir": str(self.config.hdri_cache_dir),
+                            "render_engine": opts.dh_render_engine,
+                            "width": width,
+                            "height": height,
+                            "fps": fps,
+                            "samples": render_samples,
+                            "stylized_vrm": opts.avatar_type == "vrm_virtual",
+                        },
+                        timeout=60.0,
+                    )
                 manifest = {}
                 mf_p = ws / "audio_manifest.json"
                 if mf_p.is_file():

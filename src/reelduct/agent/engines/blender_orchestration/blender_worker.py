@@ -36,6 +36,18 @@ try:
     import gnm_blender_kit as dhk  # noqa: E402
 except Exception:
     dhk = None  # type: ignore[assignment]
+try:
+    import avatar_builders as dh_av  # noqa: E402
+except Exception:
+    dh_av = None  # type: ignore[assignment]
+try:
+    import rig_adapters as dh_rig  # noqa: E402
+except Exception:
+    dh_rig = None  # type: ignore[assignment]
+try:
+    import studio_builder as dh_studio  # noqa: E402
+except Exception:
+    dh_studio = None  # type: ignore[assignment]
 
 
 def _parse_args() -> argparse.Namespace:
@@ -48,6 +60,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--socket", required=True, help="Unix domain socket path")
     parser.add_argument("--workspace", required=True, help="Project workspace directory")
     parser.add_argument("--load-blend", default="", help="Optional existing .blend file to open on boot")
+    parser.add_argument("--clean-scene", action="store_true", help="Remove default Cube/Light/Camera without wiping user extension preferences")
     return parser.parse_args(argv)
 
 
@@ -65,6 +78,9 @@ class BlenderWorkerServer:
             "bpy": bpy,
             "rk": rk,
             "dhk": dhk,
+            "dh_av": dh_av,
+            "dh_rig": dh_rig,
+            "dh_studio": dh_studio,
             "WORKSPACE": self.workspace,
         }
 
@@ -94,6 +110,18 @@ class BlenderWorkerServer:
                 if dhk is None:
                     raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
                 return {"ok": True, "result": dhk.build_gnm_avatar_in_blender(**params)}
+            if method == "dh_create_mpfb_avatar":
+                if dh_av is None:
+                    raise RuntimeError("avatar_builders unavailable inside Blender worker")
+                return {"ok": True, "result": dh_av.build_mpfb_realistic_avatar(**params)}
+            if method == "dh_import_avatar":
+                if dh_av is None:
+                    raise RuntimeError("avatar_builders unavailable inside Blender worker")
+                return {"ok": True, "result": dh_av.import_vrm_or_glb_avatar(**params)}
+            if method == "dh_setup_virtual_studio":
+                if dh_studio is None:
+                    raise RuntimeError("studio_builder unavailable inside Blender worker")
+                return {"ok": True, "result": dh_studio.build_virtual_production_studio(**params)}
             if method == "dh_save_avatar":
                 if dhk is None:
                     raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
@@ -103,14 +131,20 @@ class BlenderWorkerServer:
                     raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
                 return {"ok": True, "result": dhk.load_avatar_blend(**params)}
             if method == "dh_update_screen":
+                if dh_av is not None:
+                    return {"ok": True, "result": dh_av.create_modern_studio_monitor(**params)}
                 if dhk is None:
                     raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
                 return {"ok": True, "result": dhk.create_studio_led_screen(**params)}
             if method == "dh_bake_timeline":
+                if dh_rig is not None:
+                    return {"ok": True, "result": dh_rig.bake_universal_digital_human_timeline(**params)}
                 if dhk is None:
                     raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
                 return {"ok": True, "result": dhk.bake_digital_human_timeline(**params)}
             if method == "dh_check_framing":
+                if dh_rig is not None:
+                    return {"ok": True, "result": dh_rig.check_universal_framing(**params)}
                 if dhk is None:
                     raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
                 return {"ok": True, "result": dhk.check_framing_and_occlusion(**params)}
@@ -143,6 +177,9 @@ class BlenderWorkerServer:
             "bpy": bpy,
             "rk": rk,
             "dhk": dhk,
+            "dh_av": dh_av,
+            "dh_rig": dh_rig,
+            "dh_studio": dh_studio,
             "WORKSPACE": self.workspace,
         }
         with redirect_stdout(buf_out), redirect_stderr(buf_err):
@@ -473,6 +510,13 @@ def main() -> int:
     workspace = Path(args.workspace)
     if args.load_blend and Path(args.load_blend).is_file():
         bpy.ops.wm.open_mainfile(filepath=str(Path(args.load_blend).resolve()))
+    elif args.clean_scene:
+        # Remove default startup objects while preserving BLENDER_USER_RESOURCES extensions (VRM, MPFB2)
+        for o in list(bpy.data.objects):
+            bpy.data.objects.remove(o, do_unlink=True)
+        for c in list(bpy.data.collections):
+            if c != bpy.context.scene.collection:
+                bpy.data.collections.remove(c)
 
     worker = BlenderWorkerServer(workspace)
     sock_path.parent.mkdir(parents=True, exist_ok=True)

@@ -22,10 +22,19 @@ from mathutils import Euler, Vector
 
 # ------------------------------------------------------------------ Scene & GPU
 def clear_scene() -> None:
-    """Reset the active scene cleanly, removing default Cube/Light/Camera and orphan data."""
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    """Reset the active scene cleanly, removing objects/collections/orphan data WITHOUT wiping Blender 5.3 extensions."""
+    scene = bpy.context.scene
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
     for col in list(bpy.data.collections):
-        bpy.data.collections.remove(col)
+        if col != scene.collection:
+            bpy.data.collections.remove(col)
+    if scene.timeline_markers:
+        scene.timeline_markers.clear()
+    try:
+        bpy.ops.outliner.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
+    except Exception:
+        pass
 
 
 def ensure_collection(name: str) -> Any:

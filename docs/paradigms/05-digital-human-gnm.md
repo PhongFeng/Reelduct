@@ -1,11 +1,11 @@
-# 范式 5：数字人/驱动生成技术文档 (`digital_human`)
+# 范式 5：数字人/驱动生成技术文档 (`digital_human` v2.0)
 
 ## 1. 范式定位与适用场景
 
-- **范式标识**：`digital_human`（垂直专项 · 大模型角色：**数字人装扮师 + 场景美术 + 表演导演**）
-- **像素/画面来源**：`Google GNM Body v4 (Apache 2.0)` + `Blender 5.3.1 (Metal GPU)` + `Codex CLI (gpt-6.3-astra)` + `本地 Qwen3-TTS Base-bf16` + `MLX-Whisper & pypinyin 中文音素强对齐`
-- **核心优势**：人物身份与装扮跨场景 100% 一致（一次定妆永久复用）、15 种普通话口型与双唇闭合精准对齐、20 种手势按口播中文关键词自动锚定并提前 `0.35s` 起势、支持演播室动态中文 LED 大屏与多机位切换。
-- **能力边界**：适合知识口播、科技节目主持、产品讲解、品牌发布会宣讲与多语种译制；高度写实单根发丝动力学与大幅布料碰撞物理不在实时轻量化几何范围内。
+- **范式标识**：`digital_human`（垂直专项 · 大模型角色：**数字人制片美术 + 虚拟影棚灯光 + 表演导演**）
+- **像素/画面来源**：**双轨高精角色**（`MPFB2 v2.0.18 + MakeHuman CC0 写实 3D 精模` + `VRoid .vrm / 自定义 .glb/.fbx 虚拟主播` + 向下兼容 `Google GNM Body v4`）+ **2.5D 虚拟制片摄影棚**（4K AI 实景虚化弧形背景墙 + Poly Haven Studio HDRI + 52mm `f/2.4` 光学景深 + `Cycles Metal GPU / EEVEE Metal`）+ `本地 Qwen3-TTS Base-bf16` + `MLX-Whisper & pypinyin 中文音素强对齐`
+- **核心优势**：写实人类与虚拟主播双轨广播级画质（真实 SSS 亚洲肤质、多层次发片、零穿模合体西装、57 组 VRM 动漫表情）、4K 实景光学虚化摄影棚与物理眼神光、人物资产跨影棚永久复用、15 种普通话口型与 20+ 关键词手势（提前 `0.35s` 起势）跨骨架统一驱动，详见 [ADR-007](../adr/ADR-007-mpfb2-vrm-25d-virtual-studio.md)。
+- **能力边界**：适合知识口播、科技节目主持、虚拟主播发布、产品讲解与多语种译制；超写实单根发丝动力学与大幅布料实时物理仿真不在轻量化本地渲染预算内。
 
 ---
 
@@ -82,6 +82,27 @@ classDiagram
         +str paradigm_code = "digital_human"
         +execute(dispatch, emit, cancel_event) EngineResult
         -_start_blender_worker(workspace, socket_path, load_blend)
+    }
+
+    class AvatarBuilders {
+        <<module>>
+        +build_mpfb_realistic_avatar(...) dict
+        +import_vrm_or_glb_avatar(...) dict
+        +create_modern_studio_monitor(...) dict
+    }
+
+    class RigAdapters {
+        <<module>>
+        +detect_rig_profile(arm_obj, body_obj) dict
+        +compute_calibrated_presenter_base_pose(...) dict
+        +bake_universal_digital_human_timeline(...) dict
+        +check_universal_framing(...) dict
+    }
+
+    class StudioBuilder {
+        <<module>>
+        +build_virtual_production_studio(...) dict
+        +configure_digital_human_render(...) dict
     }
 
     class GnmLoader {

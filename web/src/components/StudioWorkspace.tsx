@@ -124,19 +124,19 @@ const VIDEO_EDITING_STARTERS = [
 
 const DIGITAL_HUMAN_STARTERS = [
   {
-    title: "科技演播室 AI 产品口播",
+    title: "写实主播 · 温暖书房深度洞察",
     prompt:
-      "在现代科技演播室里，数字人主播向观众挥手打招呼并介绍 Reelduct 如何用 Google GNM 骨骼表情驱动与 Blender 5.3 实时渲染打造可复用 3D 数字人，提到「人工智能」和「三大核心能力」时配合手势指向背后 LED 大屏与计数手势，最后微笑致谢。",
+      "在温暖书架办公室 4K 虚化影棚中，由写实 3D 主播自然微笑开场挥手，分享「为什么 2.5D 虚拟制片摄影棚与 MPFB2 精模能让本地数字人质感跃升」，讲到核心要点时配合开放式双手讲解手势，全程精准中文口型与电影感浅景深。",
   },
   {
-    title: "温暖办公室行业洞察复讲",
+    title: "虚拟主播 · 科技演播室产品发布",
     prompt:
-      "复用现有数字人主播切换至温暖书架办公室场景，以亲切自然的语气分享「2026 年 AI 视频制片的三个确定性趋势」，开场微微点头微笑，讲解重点观点时使用开放式双手强调手势，全程精准中文口型同步与底部清晰字幕。",
+      "在现代科技胡桃木格栅演播室里，由 VRoid 虚拟主播开场挥手问好并介绍 Reelduct 2.0 的双轨数字人架构与本地 Qwen3-TTS 音色一致化能力，提到「三大突破」时配合计数手势与指向悬浮玻璃大屏 display_01，最后微笑致谢。",
   },
   {
-    title: "极简发布会双机位宣讲",
+    title: "极简发布会 · 旗舰双机位宣讲",
     prompt:
-      "在极简发布会暗调舞台前采用双机位中景/近景切换，数字人主播干练介绍全新一代本地算力 AI 制片工作站：零云端排队、声纹高度一致、跨场景角色资产长期复用，节奏明快有感染力。",
+      "在极简 Apple Keynote 风格影棚舞台前采用双机位中景与近景切换，数字人主播干练介绍新一代本地算力 AI 视频制片工作站：零云端排队、声纹高度一致、写实与虚拟角色跨场景长期复用。",
   },
 ];
 
@@ -279,16 +279,20 @@ export const StudioWorkspace: React.FC<Props> = ({
   >("enhance_original");
   const [subtitleStyle, setSubtitleStyle] = useState<"clean_zh" | "viral_bold" | "bilingual" | "none">("clean_zh");
 
-  // Digital Human (Google GNM v4 + Blender 5.3) state
-  const [avatarId, setAvatarId] = useState("presenter_001");
+  // Digital Human 2.0 (MPFB2 Realistic + VRoid .vrm Virtual + 2.5D Virtual Production Studio) state
+  const [avatarType, setAvatarType] = useState<"mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy">("mpfb_realistic");
+  const [avatarId, setAvatarId] = useState("mpfb_linyu");
+  const [avatarUploadId, setAvatarUploadId] = useState("");
+  const [avatarUploadFilename, setAvatarUploadFilename] = useState("");
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [createNewAvatar, setCreateNewAvatar] = useState(false);
   const [avatarCreatePrompt, setAvatarCreatePrompt] = useState("");
   const [avatarGender, setAvatarGender] = useState<"female" | "male" | "neutral">("female");
-  const [avatarOutfit, setAvatarOutfit] = useState("smart_casual");
-  const [dhSceneTemplate, setDhSceneTemplate] = useState<"tech_studio" | "warm_office" | "minimal_stage" | "custom">("tech_studio");
+  const [avatarOutfit, setAvatarOutfit] = useState("formal_suit");
+  const [dhSceneTemplate, setDhSceneTemplate] = useState<"tech_studio" | "warm_office" | "minimal_stage" | "custom">("warm_office");
   const [dhScenePrompt, setDhScenePrompt] = useState("");
   const [dhFraming, setDhFraming] = useState<"half_body" | "close_up" | "dynamic_multicam">("half_body");
-  const [dhRenderEngine, setDhRenderEngine] = useState<"CYCLES" | "EEVEE">("EEVEE");
+  const [dhRenderEngine, setDhRenderEngine] = useState<"CYCLES" | "EEVEE">("CYCLES");
   const [dhQuality, setDhQuality] = useState<"preview" | "standard" | "cinema">("standard");
   const [dhFps, setDhFps] = useState<number>(24);
   const [dhSpeechSpeed, setDhSpeechSpeed] = useState<number>(1.0);
@@ -420,11 +424,14 @@ export const StudioWorkspace: React.FC<Props> = ({
         setCliBackend(data.project.cli_backend || "codex");
         setModel(data.project.model || "");
         if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
-        setAvatarId(data.project.avatar_id || "presenter_001");
+        if (data.project.avatar_type) setAvatarType(data.project.avatar_type);
+        setAvatarId(data.project.avatar_id || "mpfb_linyu");
+        setAvatarUploadId(data.project.avatar_upload_id || "");
+        setAvatarUploadFilename(data.project.avatar_upload_filename || "");
         setCreateNewAvatar(false);
         setAvatarCreatePrompt(data.project.avatar_create_prompt || "");
         if (data.project.avatar_gender) setAvatarGender(data.project.avatar_gender);
-        setAvatarOutfit(data.project.avatar_outfit || "smart_casual");
+        setAvatarOutfit(data.project.avatar_outfit || "formal_suit");
         if (data.project.dh_scene_template) setDhSceneTemplate(data.project.dh_scene_template);
         setDhScenePrompt(data.project.dh_scene_prompt || "");
         if (data.project.dh_framing) setDhFraming(data.project.dh_framing);
@@ -602,11 +609,15 @@ export const StudioWorkspace: React.FC<Props> = ({
         model,
         reasoning_effort: reasoningEffort,
         enable_subtitles: enableSubtitles,
-        avatar_id: avatarId.trim() || "presenter_001",
+        avatar_type: avatarType,
+        avatar_id: avatarId.trim() || (avatarType === "vrm_virtual" ? "vroid_sakura" : "mpfb_linyu"),
+        avatar_upload_id: avatarType === "custom_upload" ? avatarUploadId.trim() : "",
+        avatar_upload_filename: avatarType === "custom_upload" ? avatarUploadFilename.trim() : "",
         avatar_create_prompt: avatarCreatePrompt.trim(),
         avatar_gender: avatarGender,
         avatar_outfit: avatarOutfit,
         dh_scene_template: dhSceneTemplate,
+        dh_backdrop_mode: "ai_virtual_studio",
         dh_scene_prompt: dhSceneTemplate === "custom" ? dhScenePrompt.trim() : "",
         dh_framing: dhFraming,
         dh_render_engine: dhRenderEngine,
@@ -638,6 +649,27 @@ export const StudioWorkspace: React.FC<Props> = ({
       setError(err instanceof Error ? err.message : "上传视频失败");
     } finally {
       setUploadingVideo(false);
+    }
+  };
+
+  const handleUploadAvatarAsset = async (file: File) => {
+    setError("");
+    setUploadingAvatar(true);
+    try {
+      const res = await api.uploadAvatarAsset(file);
+      setAvatarUploadId(res.upload_id);
+      setAvatarUploadFilename(res.filename);
+      setAvatarType("custom_upload");
+      const baseId = res.filename.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 28) || "custom_avatar";
+      setAvatarId(`custom_${baseId}`);
+      setCreateNewAvatar(true);
+      if (file.name.toLowerCase().endsWith(".vrm")) {
+        setDhRenderEngine("EEVEE");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "上传数字人模型失败");
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -1454,6 +1486,33 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </select>
               </label>
               <label className="field-inline">
+                角色轨道
+                <select
+                  className="select"
+                  value={avatarType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as "mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy";
+                    setAvatarType(nextType);
+                    setCreateNewAvatar(nextType === "custom_upload");
+                    if (nextType === "vrm_virtual") {
+                      setDhRenderEngine("EEVEE");
+                      const firstVrm = nodeAvatars.find((a) => a.avatar_type === "vrm_virtual" || a.id.startsWith("vroid_"));
+                      setAvatarId(firstVrm ? firstVrm.id : "vroid_sakura");
+                      if (firstVrm?.default_voice) setVoice(firstVrm.default_voice);
+                    } else if (nextType === "mpfb_realistic") {
+                      setDhRenderEngine("CYCLES");
+                      const firstMpfb = nodeAvatars.find((a) => a.avatar_type === "mpfb_realistic" || a.id.startsWith("mpfb_"));
+                      setAvatarId(firstMpfb ? firstMpfb.id : "mpfb_linyu");
+                      if (firstMpfb?.default_voice) setVoice(firstMpfb.default_voice);
+                    }
+                  }}
+                >
+                  <option value="mpfb_realistic">写实 3D 人类 (MPFB2 精模)</option>
+                  <option value="vrm_virtual">虚拟主播 (VRoid .vrm)</option>
+                  <option value="custom_upload">上传自定义 .vrm / .glb</option>
+                </select>
+              </label>
+              <label className="field-inline">
                 数字人角色
                 <select
                   className="select"
@@ -1461,12 +1520,17 @@ export const StudioWorkspace: React.FC<Props> = ({
                   onChange={(e) => {
                     if (e.target.value === "__new__") {
                       setCreateNewAvatar(true);
-                      setAvatarId(`presenter_${String(nodeAvatars.length + 1).padStart(3, "0")}`);
+                      const prefix = avatarType === "vrm_virtual" ? "vroid_" : "mpfb_";
+                      setAvatarId(`${prefix}custom_${String(nodeAvatars.length + 1).padStart(2, "0")}`);
                     } else {
                       setCreateNewAvatar(false);
                       setAvatarId(e.target.value);
                       const found = nodeAvatars.find((a) => a.id === e.target.value);
                       if (found) {
+                        if (found.avatar_type) {
+                          setAvatarType(found.avatar_type);
+                          setDhRenderEngine(found.avatar_type === "vrm_virtual" ? "EEVEE" : "CYCLES");
+                        }
                         setAvatarGender(found.gender);
                         setAvatarOutfit(found.outfit);
                         if (found.default_voice) setVoice(found.default_voice);
@@ -1474,19 +1538,31 @@ export const StudioWorkspace: React.FC<Props> = ({
                     }
                   }}
                 >
-                  {nodeAvatars.map((av) => (
-                    <option key={av.id} value={av.id}>
-                      {av.name} ({av.id}) · 已缓存复用
-                    </option>
-                  ))}
-                  {!nodeAvatars.some((a) => a.id === "presenter_001") && (
-                    <option value="presenter_001">presenter_001 (默认科技主播 · 首次构建)</option>
+                  {nodeAvatars
+                    .filter((av) =>
+                      avatarType === "custom_upload"
+                        ? true
+                        : avatarType === "vrm_virtual"
+                        ? av.avatar_type === "vrm_virtual" || av.id.startsWith("vroid_")
+                        : av.avatar_type === "mpfb_realistic" || av.id.startsWith("mpfb_")
+                    )
+                    .map((av) => (
+                      <option key={av.id} value={av.id}>
+                        {av.avatar_type === "vrm_virtual" ? "[虚拟] " : "[写实] "}
+                        {av.name} ({av.id})
+                      </option>
+                    ))}
+                  {!nodeAvatars.some((a) => a.id === "mpfb_linyu") && avatarType === "mpfb_realistic" && (
+                    <option value="mpfb_linyu">[写实] 林语 (MPFB2 默认女主播)</option>
                   )}
-                  <option value="__new__">+ 新建定制数字人</option>
+                  {!nodeAvatars.some((a) => a.id === "vroid_sakura") && avatarType === "vrm_virtual" && (
+                    <option value="vroid_sakura">[虚拟] 星野樱 (VRoid 默认女主播)</option>
+                  )}
+                  <option value="__new__">+ 新建定制角色</option>
                 </select>
               </label>
               <label className="field-inline">
-                演播场景
+                演播影棚
                 <select
                   className="select"
                   value={dhSceneTemplate}
@@ -1496,10 +1572,10 @@ export const StudioWorkspace: React.FC<Props> = ({
                     )
                   }
                 >
-                  <option value="tech_studio">现代科技演播室 (含 LED 屏)</option>
-                  <option value="warm_office">温暖书架办公室</option>
-                  <option value="minimal_stage">极简发布会暗调舞台</option>
-                  <option value="custom">自定义 3D 场景</option>
+                  <option value="warm_office">温暖书房影棚 (4K 虚化)</option>
+                  <option value="tech_studio">旗舰科技演播室 (4K 虚化)</option>
+                  <option value="minimal_stage">极简发布会舞台 (4K 虚化)</option>
+                  <option value="custom">AI 定制实景摄影棚</option>
                 </select>
               </label>
               <label className="field-inline">
@@ -1722,7 +1798,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                       : isEditing
                       ? "Ghost-Downloader-3 + 本地后期增强闭环"
                       : isDigitalHuman
-                      ? "Google GNM v4 + Blender 5.3 · 可复用数字人闭环"
+                      ? "MPFB2 写实精模 + VRoid .vrm 双轨 · 4K 虚拟制片影棚"
                       : "两阶段可控流程"}
                   </span>
                   <span>
@@ -1733,7 +1809,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                       : isEditing
                       ? "第一步在下方粘贴视频链接（默认由可插拔 Ghost-Downloader-3 多线程下载）或上传本地视频 → 算力节点自动执行原片体检、抽帧拼图与 mlx-whisper 语音识别，由 Codex (gpt-6.3-astra) 输出可审阅剪辑蓝图 → 审批后调用本地后期 MCP 执行精剪、画幅重构、调色、字幕、Before/After 视觉自检与高清封装。"
                       : isDigitalHuman
-                      ? "第一步由 Codex CLI 策划口播台词、表情、关键词锚定手势与 LED 大屏内容 → 审批锁定后，基于 Google GNM v4 (64 骨骼 + 383 维面部) 与 Blender 5.3 构建/复用永久角色资产，经 Qwen3-TTS 与 mlx-whisper + pypinyin 音素强对齐、6 宫格口型手势自检并由 Metal GPU 渲染成片。"
+                      ? "支持「写实 3D 人类 (MPFB2 精模 + Cycles Metal)」与「虚拟主播 (VRoid .vrm + 自定义上传)」双轨角色，搭配 4K AI 实景虚化摄影棚与 Poly Haven Studio HDRI、f/2.4 光学景深及精准中文音素口型同步。"
                       : "第一步先生成分镜与口语脚本（不限时长，按内容自然编排）→ 审阅满意后一键审批再合成语音并渲染成片。"}
                   </span>
                 </div>
@@ -1970,18 +2046,48 @@ export const StudioWorkspace: React.FC<Props> = ({
                   gap: 8,
                 }}
               >
-                {selectedAvatarExists && !createNewAvatar ? (
+                {avatarType === "custom_upload" ? (
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
-                    <span className="badge badge-active">已命中可复用数字人</span>
+                    <label className="btn" style={{ padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>
+                      <Upload size={13} />
+                      {uploadingAvatar ? "上传模型中..." : "选择 .vrm / .glb / .fbx 模型"}
+                      <input
+                        type="file"
+                        accept=".vrm,.glb,.gltf,.fbx"
+                        style={{ display: "none" }}
+                        disabled={uploadingAvatar}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadAvatarAsset(f);
+                        }}
+                      />
+                    </label>
+                    {avatarUploadId ? (
+                      <span className="badge badge-active">
+                        已上传 {avatarUploadFilename} · 角色 ID: {avatarId}
+                      </span>
+                    ) : (
+                      <span style={{ color: "var(--muted)" }}>
+                        支持 VRoid Studio 导出的 .vrm 或标准带骨骼 .glb/.fbx（≤150MB），导入后自动入库永久复用
+                      </span>
+                    )}
+                  </div>
+                ) : selectedAvatarExists && !createNewAvatar ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                    <span className="badge badge-active">
+                      {avatarType === "vrm_virtual" ? "VRoid 虚拟主播 · 已缓存" : "MPFB2 写实精模 · 已缓存"}
+                    </span>
                     <strong>{avatarId}</strong>
                     <span style={{ color: "var(--muted)" }}>
-                      直接加载 <code>character.blend</code> 跨场景演绎，免重复构建角色
+                      直接加载高精 <code>character.blend</code> 跨影棚复用，配合 4K 实景虚化摄影棚与 HDRI 照明
                     </span>
                   </div>
                 ) : (
                   <>
                     <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <span className="badge badge-accent">首次构建 GNM 数字人资产（构建后自动入库永久复用）</span>
+                      <span className="badge badge-accent">
+                        {avatarType === "vrm_virtual" ? "新建虚拟主播资产（自动入库复用）" : "新建 MPFB2 写实 3D 精模（真实 SSS 肤质 + 发片 + 西装）"}
+                      </span>
                       <label className="field-inline" style={{ fontSize: 11.5 }}>
                         角色 ID
                         <input
@@ -1989,7 +2095,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                           style={{ width: 130, fontSize: 12, padding: "4px 8px" }}
                           value={avatarId}
                           onChange={(e) => setAvatarId(e.target.value)}
-                          placeholder="presenter_001"
+                          placeholder="mpfb_custom_01"
                         />
                       </label>
                       <label className="field-inline" style={{ fontSize: 11.5 }}>
@@ -2013,17 +2119,16 @@ export const StudioWorkspace: React.FC<Props> = ({
                           value={avatarOutfit}
                           onChange={(e) => setAvatarOutfit(e.target.value)}
                         >
-                          <option value="smart_casual">职场休闲西装</option>
                           <option value="formal_suit">正式商务西装</option>
-                          <option value="tech_hoodie">科技极客卫衣</option>
-                          <option value="sweater">温暖针织衫</option>
+                          <option value="smart_casual">职场休闲西装</option>
+                          <option value="sweater">休闲简约套装</option>
                         </select>
                       </label>
                     </div>
                     <input
                       className="input"
                       style={{ fontSize: 12 }}
-                      placeholder="可选：定制数字人发型、服装细节与气质（如：齐肩黑直发、藏蓝西装外套配白内搭、温和知性科技主播）"
+                      placeholder="可选：定制发型/服装风格关键词（如：long blazer 长发西装、ponytail 马尾、short suit tie 商务领带短发）"
                       value={avatarCreatePrompt}
                       onChange={(e) => setAvatarCreatePrompt(e.target.value)}
                     />
@@ -2117,7 +2222,7 @@ export const StudioWorkspace: React.FC<Props> = ({
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={submitting || uploadingVideo || !prompt.trim() || isRunActive}
+                disabled={submitting || uploadingVideo || uploadingAvatar || !prompt.trim() || isRunActive}
               >
                 <Send size={13} />
                 {submitting

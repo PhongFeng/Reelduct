@@ -427,7 +427,12 @@ class ReelductAgentDaemon:
 
         whisper_ok = importlib.util.find_spec("mlx_whisper") is not None
         gnm_stat = gnm_weights_status(self.config.gnm_cache_dir)
-        avatars_list = AvatarStore(self.config.avatars_dir, self.config.scenes_dir).list_avatars()
+        av_store = AvatarStore(self.config.avatars_dir, self.config.scenes_dir)
+        avatars_list = av_store.list_avatars()
+        ext_root = self.config.blender_user_dir / "extensions" / "user_default"
+        mpfb_ok = (ext_root / "mpfb").is_dir()
+        vrm_ok = (ext_root / "vrm").is_dir()
+        vs_backdrops = av_store.list_virtual_studio_backdrops()
 
         return NodeCapabilities(
             hostname=socket.gethostname(),
@@ -462,7 +467,10 @@ class ReelductAgentDaemon:
             downloader_plugins=downloader_plugins,
             gnm_ready=bool(gnm_stat.get("ready")),
             gnm_models=list(gnm_stat.get("models") or []),
-            digital_human_mcp_ready=bool(mcp_ready and blender_ok and gnm_stat.get("ready")),
+            mpfb_ready=mpfb_ok,
+            vrm_addon_ready=vrm_ok,
+            virtual_studio_backdrops=vs_backdrops,
+            digital_human_mcp_ready=bool(mcp_ready and blender_ok and (mpfb_ok or vrm_ok or gnm_stat.get("ready"))),
             avatars=avatars_list,
             tts_available=tts_ok,
             tts_model=tts_model,

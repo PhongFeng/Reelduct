@@ -14,7 +14,9 @@ SAFE_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9_-]{2,64}$")
 ALLOWED_STUDIO_FILES = {"final.mp4", "poster.jpg", "qc.json", "storyboard.json", "source_bundle.json"}
 ALLOWED_PUBLIC_FILES = {"final.mp4", "poster.jpg"}
 ALLOWED_SOURCE_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".flv", ".ts"}
+ALLOWED_AVATAR_UPLOAD_EXTS = {".vrm", ".glb", ".gltf", ".fbx"}
 MAX_SOURCE_UPLOAD_BYTES = 500 * 1024 * 1024
+MAX_AVATAR_UPLOAD_BYTES = 150 * 1024 * 1024
 
 
 class ArtifactStorage:
@@ -131,12 +133,52 @@ class ArtifactStorage:
             if tmp.exists():
                 tmp.unlink(missing_ok=True)
 
+    async def save_avatar_upload(
+        self,
+        upload: UploadFile,
+        *,
+        max_bytes: int = MAX_AVATAR_UPLOAD_BYTES,
+        chunk_size: int = 1024 * 1024,
+    ) -> dict[str, Any]:
+        orig_name = Path((upload.filename or "avatar.vrm").replace("\\", "/")).name or "avatar.vrm"
+        ext = Path(orig_name).suffix.lower()
+        if ext not in ALLOWED_AVATAR_UPLOAD_EXTS:
+            raise ValueError(f"不支持的数字人模型格式 ({ext})，请上传 .vrm / .glb / .gltf / .fbx 文件")
+        upload_id = f"avt_{uuid.uuid4().hex[:14]}"
+        dest = (self.uploads_dir / f"{upload_id}{ext}").resolve()
+        if self.uploads_dir not in dest.parents:
+            raise ValueError("Invalid upload destination")
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        total = 0
+        try:
+            with tmp.open("wb") as out:
+                while True:
+                    chunk = await upload.read(chunk_size)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"数字人模型超过大小限制 ({max_bytes // (1024 * 1024)} MB)")
+                    out.write(chunk)
+            if total == 0:
+                raise ValueError("上传的数字人模型文件为空")
+            tmp.replace(dest)
+            return {
+                "upload_id": upload_id,
+                "filename": orig_name,
+                "stored_name": dest.name,
+                "size_bytes": total,
+            }
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
     def resolve_source_upload(self, upload_id: str) -> Path | None:
         try:
             uid = self._validate_segment(upload_id)
         except ValueError:
             return None
-        for ext in ALLOWED_SOURCE_VIDEO_EXTS:
+        for ext in (*ALLOWED_SOURCE_VIDEO_EXTS, *ALLOWED_AVATAR_UPLOAD_EXTS):
             cand = (self.uploads_dir / f"{uid}{ext}").resolve()
             if self.uploads_dir in cand.parents and cand.is_file():
                 return cand

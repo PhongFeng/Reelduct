@@ -219,6 +219,22 @@ async def upload_source_video(
     return info
 
 
+@router.post("/uploads/avatar")
+async def upload_custom_avatar(
+    request: Request,
+    file: UploadFile = File(...),
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    storage = request.app.state.storage
+    try:
+        info = await storage.save_avatar_upload(file)
+    except ValueError as exc:
+        msg = str(exc)
+        status = 413 if "超过大小限制" in msg else 400
+        raise HTTPException(status_code=status, detail=msg) from exc
+    return info
+
+
 @router.get("/nodes")
 async def list_nodes(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
     return {"nodes": request.app.state.db.list_nodes()}
@@ -289,11 +305,15 @@ async def create_project(
         auto_remove_silence=opts.auto_remove_silence,
         edit_audio_mode=opts.edit_audio_mode,
         subtitle_style=opts.subtitle_style,
+        avatar_type=opts.avatar_type,
         avatar_id=opts.avatar_id,
+        avatar_upload_id=opts.avatar_upload_id,
+        avatar_upload_filename=opts.avatar_upload_filename,
         avatar_create_prompt=opts.avatar_create_prompt,
         avatar_gender=opts.avatar_gender,
         avatar_outfit=opts.avatar_outfit,
         dh_scene_template=opts.dh_scene_template,
+        dh_backdrop_mode=opts.dh_backdrop_mode,
         dh_scene_prompt=opts.dh_scene_prompt,
         dh_framing=opts.dh_framing,
         dh_render_engine=opts.dh_render_engine,
@@ -449,14 +469,18 @@ async def approve_script_and_render(
         auto_remove_silence=project.get("auto_remove_silence", False),
         edit_audio_mode=project.get("edit_audio_mode") or "enhance_original",
         subtitle_style=project.get("subtitle_style") or "clean_zh",
-        avatar_id=project.get("avatar_id") or "presenter_001",
+        avatar_type=project.get("avatar_type") or "mpfb_realistic",
+        avatar_id=project.get("avatar_id") or "mpfb_linyu",
+        avatar_upload_id=project.get("avatar_upload_id") or "",
+        avatar_upload_filename=project.get("avatar_upload_filename") or "",
         avatar_create_prompt=project.get("avatar_create_prompt") or "",
         avatar_gender=project.get("avatar_gender") or "female",
         avatar_outfit=project.get("avatar_outfit") or "smart_casual",
         dh_scene_template=project.get("dh_scene_template") or "tech_studio",
+        dh_backdrop_mode=project.get("dh_backdrop_mode") or "ai_virtual_studio",
         dh_scene_prompt=project.get("dh_scene_prompt") or "",
         dh_framing=project.get("dh_framing") or "half_body",
-        dh_render_engine=project.get("dh_render_engine") or "EEVEE",
+        dh_render_engine=project.get("dh_render_engine") or "CYCLES",
         dh_quality=project.get("dh_quality") or "standard",
         dh_speech_speed=project.get("dh_speech_speed") or 1.0,
     )
@@ -510,11 +534,15 @@ async def approve_script_and_render(
         auto_remove_silence=opts.auto_remove_silence,
         edit_audio_mode=opts.edit_audio_mode,
         subtitle_style=opts.subtitle_style,
+        avatar_type=opts.avatar_type,
         avatar_id=opts.avatar_id,
+        avatar_upload_id=opts.avatar_upload_id,
+        avatar_upload_filename=opts.avatar_upload_filename,
         avatar_create_prompt=opts.avatar_create_prompt,
         avatar_gender=opts.avatar_gender,
         avatar_outfit=opts.avatar_outfit,
         dh_scene_template=opts.dh_scene_template,
+        dh_backdrop_mode=opts.dh_backdrop_mode,
         dh_scene_prompt=opts.dh_scene_prompt,
         dh_framing=opts.dh_framing,
         dh_render_engine=opts.dh_render_engine,
@@ -619,14 +647,18 @@ async def send_followup(
         auto_remove_silence=project.get("auto_remove_silence", False),
         edit_audio_mode=project.get("edit_audio_mode") or "enhance_original",
         subtitle_style=project.get("subtitle_style") or "clean_zh",
-        avatar_id=project.get("avatar_id") or "presenter_001",
+        avatar_type=project.get("avatar_type") or "mpfb_realistic",
+        avatar_id=project.get("avatar_id") or "mpfb_linyu",
+        avatar_upload_id=project.get("avatar_upload_id") or "",
+        avatar_upload_filename=project.get("avatar_upload_filename") or "",
         avatar_create_prompt=project.get("avatar_create_prompt") or "",
         avatar_gender=project.get("avatar_gender") or "female",
         avatar_outfit=project.get("avatar_outfit") or "smart_casual",
         dh_scene_template=project.get("dh_scene_template") or "tech_studio",
+        dh_backdrop_mode=project.get("dh_backdrop_mode") or "ai_virtual_studio",
         dh_scene_prompt=project.get("dh_scene_prompt") or "",
         dh_framing=project.get("dh_framing") or "half_body",
-        dh_render_engine=project.get("dh_render_engine") or "EEVEE",
+        dh_render_engine=project.get("dh_render_engine") or "CYCLES",
         dh_quality=project.get("dh_quality") or "standard",
         dh_speech_speed=project.get("dh_speech_speed") or 1.0,
     )
@@ -676,11 +708,15 @@ async def send_followup(
         auto_remove_silence=opts.auto_remove_silence,
         edit_audio_mode=opts.edit_audio_mode,
         subtitle_style=opts.subtitle_style,
+        avatar_type=opts.avatar_type,
         avatar_id=opts.avatar_id,
+        avatar_upload_id=opts.avatar_upload_id,
+        avatar_upload_filename=opts.avatar_upload_filename,
         avatar_create_prompt=opts.avatar_create_prompt,
         avatar_gender=opts.avatar_gender,
         avatar_outfit=opts.avatar_outfit,
         dh_scene_template=opts.dh_scene_template,
+        dh_backdrop_mode=opts.dh_backdrop_mode,
         dh_scene_prompt=opts.dh_scene_prompt,
         dh_framing=opts.dh_framing,
         dh_render_engine=opts.dh_render_engine,

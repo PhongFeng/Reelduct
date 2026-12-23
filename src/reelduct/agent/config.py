@@ -211,6 +211,21 @@ class AgentConfig:
         return self.agent_home / "scenes"
 
     @property
+    def blender_user_dir(self) -> Path:
+        env_dir = os.environ.get("REELDUCT_BLENDER_USER_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser().resolve()
+        return self.agent_home / "runtime" / "blender_user"
+
+    @property
+    def hdri_cache_dir(self) -> Path:
+        return self.agent_home / "cache" / "hdri"
+
+    @property
+    def vrm_cache_dir(self) -> Path:
+        return self.agent_home / "cache" / "vrm"
+
+    @property
     def extra_bin_dirs(self) -> list[str]:
         candidates = [
             str(Path.home() / "node" / "bin"),
@@ -230,6 +245,7 @@ class AgentConfig:
         if prefix:
             env["PATH"] = prefix + os.pathsep + env.get("PATH", "")
         env["REELDUCT_TTS_URL"] = self.tts_url
+        env["BLENDER_USER_RESOURCES"] = str(self.blender_user_dir)
         env["NO_PROXY"] = "127.0.0.1,localhost,::1"
         env["no_proxy"] = "127.0.0.1,localhost,::1"
         return env

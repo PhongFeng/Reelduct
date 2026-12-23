@@ -96,6 +96,8 @@ export interface DigitalHumanAvatarInfo {
   id: string;
   name: string;
   gender: "female" | "male" | "neutral";
+  avatar_type?: "mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy";
+  rig_profile?: string;
   style_summary: string;
   default_voice: string;
   outfit: string;
@@ -137,6 +139,9 @@ export interface NodeCapabilities {
   downloader_plugins?: DownloaderPluginInfo[];
   gnm_ready?: boolean;
   gnm_models?: string[];
+  mpfb_ready?: boolean;
+  vrm_addon_ready?: boolean;
+  virtual_studio_backdrops?: string[];
   digital_human_mcp_ready?: boolean;
   avatars?: DigitalHumanAvatarInfo[];
   tts_available: boolean;
@@ -334,11 +339,15 @@ export interface ProjectSummary {
   auto_remove_silence?: boolean;
   edit_audio_mode?: "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck";
   subtitle_style?: "clean_zh" | "viral_bold" | "bilingual" | "none";
+  avatar_type?: "mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy";
   avatar_id?: string;
+  avatar_upload_id?: string;
+  avatar_upload_filename?: string;
   avatar_create_prompt?: string;
   avatar_gender?: "female" | "male" | "neutral";
   avatar_outfit?: string;
   dh_scene_template?: "tech_studio" | "warm_office" | "minimal_stage" | "custom";
+  dh_backdrop_mode?: "ai_virtual_studio" | "full_3d";
   dh_scene_prompt?: string;
   dh_framing?: "half_body" | "close_up" | "dynamic_multicam";
   dh_render_engine?: "CYCLES" | "EEVEE";
@@ -498,11 +507,15 @@ export interface RunOptionsPayload {
   auto_remove_silence?: boolean;
   edit_audio_mode?: "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck";
   subtitle_style?: "clean_zh" | "viral_bold" | "bilingual" | "none";
+  avatar_type?: "mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy";
   avatar_id?: string;
+  avatar_upload_id?: string;
+  avatar_upload_filename?: string;
   avatar_create_prompt?: string;
   avatar_gender?: "female" | "male" | "neutral";
   avatar_outfit?: string;
   dh_scene_template?: "tech_studio" | "warm_office" | "minimal_stage" | "custom";
+  dh_backdrop_mode?: "ai_virtual_studio" | "full_3d";
   dh_scene_prompt?: string;
   dh_framing?: "half_body" | "close_up" | "dynamic_multicam";
   dh_render_engine?: "CYCLES" | "EEVEE";
@@ -566,6 +579,26 @@ export const api = {
     const form = new FormData();
     form.append("file", file);
     const res = await fetch("/api/studio/uploads/video", {
+      method: "POST",
+      credentials: "same-origin",
+      body: form,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = await res.json();
+        if (body?.detail) msg = String(body.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as SourceVideoUploadResult;
+  },
+  uploadAvatarAsset: async (file: File): Promise<SourceVideoUploadResult> => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/studio/uploads/avatar", {
       method: "POST",
       credentials: "same-origin",
       body: form,

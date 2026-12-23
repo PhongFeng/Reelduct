@@ -259,19 +259,24 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                         </div>
                       )}
                       <div>
-                        数字人 (Google GNM v4)：
-                        {c.gnm_ready
-                          ? `权重就绪 (${c.gnm_models?.length || 3} 模型)`
-                          : "GNM 权重未缓存"}
+                        数字人 2.0（双轨高精）：
+                        {c.mpfb_ready ? "MPFB2 写实精模就绪" : "MPFB2 未装"}
                         {" · "}
-                        {c.digital_human_mcp_ready ? "Digital Human MCP 就绪" : "数字人 MCP 未就绪"}
+                        {c.vrm_addon_ready ? "VRM 4.10 就绪" : "VRM 未装"}
                         {" · "}
-                        已沉淀 {(c.avatars || []).length} 个可复用角色
+                        4K 虚拟影棚 ({(c.virtual_studio_backdrops || []).length} 套)
+                        {" · "}
+                        {c.digital_human_mcp_ready ? "MCP 就绪" : "MCP 未就绪"}
                       </div>
                       {c.avatars && c.avatars.length > 0 && (
                         <div>
-                          数字人资产库：
-                          {c.avatars.map((av) => `${av.id}(${av.name})`).join(" / ")}
+                          数字人资产库 ({c.avatars.length})：
+                          {c.avatars
+                            .map(
+                              (av) =>
+                                `${av.avatar_type === "vrm_virtual" ? "[虚拟]" : av.avatar_type === "mpfb_realistic" ? "[写实]" : "[自定义]"}${av.name}(${av.id})`
+                            )
+                            .join(" / ")}
                         </div>
                       )}
                       <div>本地 Qwen3-TTS：{c.tts_available ? `就绪 (${c.tts_model || "MLX"})` : "未就绪"}</div>

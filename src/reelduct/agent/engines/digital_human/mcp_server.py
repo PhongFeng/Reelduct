@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover - compatibility with mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[assignment]
 from mcp.types import ImageContent, TextContent
 
+from reelduct.agent.engines.blender_orchestration.concept_image_client import ConceptImageClient
 from reelduct.agent.engines.blender_orchestration.mcp_server import BlenderRpcClient
 from reelduct.agent.engines.blender_orchestration.video_composer import compose_blender_video
 from reelduct.agent.engines.digital_human.avatar_store import AvatarStore, sanitize_asset_id
@@ -169,6 +170,10 @@ def create_digital_human_mcp_server(
     resolved_gnm = gnm_cache_dir or Path(os.environ.get("REELDUCT_GNM_CACHE_DIR") or (agent_home / "cache" / "gnm"))
     resolved_avatars = avatars_dir or Path(os.environ.get("REELDUCT_AVATARS_DIR") or (agent_home / "avatars"))
     resolved_scenes = scenes_dir or Path(os.environ.get("REELDUCT_SCENES_DIR") or (agent_home / "scenes"))
+    resolved_hdri = Path(os.environ.get("REELDUCT_HDRI_CACHE_DIR") or (agent_home / "cache" / "hdri"))
+    resolved_vrm = Path(os.environ.get("REELDUCT_VRM_CACHE_DIR") or (agent_home / "cache" / "vrm"))
+    video_api_key = os.environ.get("REELDUCT_VIDEO_API_KEY", "").strip()
+    video_api_base = os.environ.get("REELDUCT_VIDEO_API_BASE_URL", "").strip()
 
     rpc = BlenderRpcClient(sock)
     store = AvatarStore(resolved_avatars, resolved_scenes)
@@ -238,6 +243,147 @@ def create_digital_human_mcp_server(
         return json.dumps([a.model_dump() for a in store.list_avatars()], ensure_ascii=False, indent=2)
 
     @mcp.tool()
+    async def dh_create_mpfb_avatar(
+        avatar_id: str = "mpfb_linyu",
+        gender: str = "female",
+        outfit: str = "formal_suit",
+        ethnicity: str = "asian",
+        age: float = 0.52,
+        style_hint: str = "",
+    ) -> str:
+        """Build a photorealistic MPFB2 3D human presenter (ENHANCED_SSS skin, high-poly eyes/lashes/brows/teeth, Hair Cards, fitted tailored CC0 suit, 163-bone rig) in Blender 5.3."""
+        aid = sanitize_asset_id(avatar_id, default="mpfb_linyu")
+        _emit_event(
+            "avatar",
+            "avatar",
+            f"构建 MPFB2 写实 3D 精模角色 · {aid}",
+            f"gender={gender} · outfit={outfit} · SSS 真实肤质 + 发片 + 合体西装 + 163 骨骼",
+            0.22,
+        )
+        res = await rpc.call(
+            "dh_create_mpfb_avatar",
+            {
+                "avatar_id": aid,
+                "gender": gender,
+                "outfit": outfit,
+                "ethnicity": ethnicity,
+                "age": float(age),
+                "style_hint": style_hint,
+            },
+            timeout=150.0,
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_import_avatar_asset(
+        asset_path: str,
+        avatar_id: str = "vroid_custom",
+        avatar_type: str = "vrm_virtual",
+        target_height_m: float = 0.0,
+    ) -> str:
+        """Import a `.vrm` (VRoid 0.0/1.0), `.glb`/`.gltf`, or `.fbx` digital human model into Blender 5.3 with automatic orientation, grounding, and rig normalization."""
+        aid = sanitize_asset_id(avatar_id, default="vroid_custom")
+        raw_p = Path(asset_path).expanduser()
+        if not raw_p.is_file():
+            # Allow referencing pre-cached VRoid samples by bare filename (e.g. `AvatarSample_A.vrm`)
+            cand = resolved_vrm / raw_p.name
+            if cand.is_file():
+                raw_p = cand
+        _emit_event(
+            "avatar",
+            "avatar",
+            f"导入 3D 虚拟角色资产 · {aid}",
+            f"file={raw_p.name} · 自动归一化朝向、地面高度与 VRM 骨骼/表情绑定",
+            0.22,
+        )
+        res = await rpc.call(
+            "dh_import_avatar",
+            {
+                "asset_path": str(raw_p),
+                "avatar_id": aid,
+                "avatar_type": avatar_type,
+                "target_height_m": float(target_height_m),
+            },
+            timeout=150.0,
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_setup_virtual_studio(
+        template: str = "tech_studio",
+        custom_prompt: str = "",
+        backdrop_image_path: str = "",
+        avatar_head_z: float = 1.50,
+        avatar_x: float = 0.0,
+        render_engine: str = "",
+        include_desk: bool = False,
+        stylized_vrm: bool = False,
+    ) -> str:
+        """Assemble a broadcast-grade 2.5D Virtual Production Studio (4K AI studio blurred backdrop cyclorama + Poly Haven Studio HDRI + 3-point eye-catchlight softboxes + 52mm f/2.4 DoF cinema camera)."""
+        cfg = _load_cfg()
+        width = int(cfg.get("width") or 1280)
+        height = int(cfg.get("height") or 720)
+        fps = int(cfg.get("fps") or 24)
+        samples = int(cfg.get("render_samples") or 24)
+        eng = render_engine.strip().upper() or str(cfg.get("dh_render_engine") or ("EEVEE" if stylized_vrm else "CYCLES")).upper()
+
+        bg_path: Path | None = Path(backdrop_image_path).expanduser() if backdrop_image_path.strip() else None
+        if bg_path and not bg_path.is_file():
+            bg_path = None
+
+        # If `custom` template and no local backdrop provided yet, generate a 4K photorealistic empty studio via ConceptImageClient!
+        if bg_path is None and template == "custom" and custom_prompt.strip() and video_api_key:
+            _emit_event("modeling", "blender", "AI 生成定制 4K 实景虚化摄影棚背景", custom_prompt[:70], 0.34)
+            gen_dest = ws / "previews" / "custom_studio_backdrop.png"
+            full_prompt = (
+                "Photorealistic 16:9 architectural interior photograph of an EMPTY studio background, "
+                "strictly NO people, NO presenters, NO text, NO logos, eye-level 50mm cinema lens, "
+                f"natural f/2.0 optical shallow depth-of-field bokeh: {custom_prompt.strip()}"
+            )
+            try:
+                client = ConceptImageClient(api_key=video_api_key, base_url=video_api_base or "https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1")
+                c_res = await client.generate_image(
+                    asset_id="custom_studio_backdrop",
+                    prompt=full_prompt,
+                    dest_path=gen_dest,
+                    aspect_ratio=str(cfg.get("aspect_ratio") or "16:9"),
+                )
+                if c_res.local_path.is_file():
+                    bg_path = c_res.local_path
+            except Exception:
+                bg_path = None
+
+        if bg_path is None:
+            bg_path = store.get_scene_backdrop(template) or store.get_scene_backdrop("tech_studio")
+
+        _emit_event(
+            "modeling",
+            "blender",
+            f"搭建 2.5D 虚拟制片影棚 · {template}",
+            f"4K 虚化背景 + Poly Haven HDRI + 三点眼神光 + 52mm f/2.4 景深 ({eng})",
+            0.40,
+        )
+        res = await rpc.call(
+            "dh_setup_virtual_studio",
+            {
+                "template": template if template in ("tech_studio", "warm_office", "minimal_stage") else "tech_studio",
+                "backdrop_image_path": str(bg_path) if bg_path else "",
+                "hdri_dir": str(resolved_hdri),
+                "avatar_head_z": float(avatar_head_z),
+                "avatar_x": float(avatar_x),
+                "render_engine": eng,
+                "width": width,
+                "height": height,
+                "fps": fps,
+                "samples": samples,
+                "stylized_vrm": bool(stylized_vrm),
+                "include_desk": bool(include_desk),
+            },
+            timeout=90.0,
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
     async def dh_gnm_create_base_avatar(
         avatar_id: str = "presenter_001",
         gender: str = "female",
@@ -274,20 +420,27 @@ def create_digital_human_mcp_server(
         outfit: str = "smart_casual",
         default_voice: str = "Vivian",
         gender: str = "female",
+        avatar_type: str = "mpfb_realistic",
+        rig_profile: str = "mpfb2",
         collection_name: str = "",
     ) -> str:
-        """Persist the styled GNM avatar collection (body + rig + hair + clothing) into reusable `character.blend`, `character.json`, and `preview.jpg`."""
+        """Persist the styled digital human avatar collection (MPFB2 / VRoid VRM / Custom / GNM) into reusable `character.blend`, `character.json`, and `preview.jpg`."""
         aid = sanitize_asset_id(avatar_id)
         av_dir = store.avatar_dir(aid)
         av_dir.mkdir(parents=True, exist_ok=True)
         col = collection_name.strip() or f"Avatar_{aid}"
         blend_dest = av_dir / "character.blend"
-        _emit_event("avatar", "avatar", f"保存可复用数字人资产 · {aid}", f"{name} ({outfit}) -> character.blend", 0.36)
+        _emit_event("avatar", "avatar", f"保存可复用数字人资产 · {aid}", f"{name} ({avatar_type}) -> character.blend", 0.36)
 
         save_res = await rpc.call("dh_save_avatar", {"avatar_collection_name": col, "dest_blend_path": str(blend_dest)})
         scene_info = await rpc.call("inspect_scene")
-        arm_name = next((a for a in (scene_info.get("armatures") or []) if aid in a), (scene_info.get("armatures") or ["GNM_Armature"])[0])
-        body_name = f"GNM_Body_{aid}"
+        armatures = scene_info.get("armatures") or []
+        arm_name = next((a for a in armatures if aid in a), armatures[0] if armatures else f"Rig_{aid}")
+        objs = scene_info.get("objects") or []
+        body_name = next(
+            (str(o["name"]) for o in objs if o.get("type") == "MESH" and (aid in str(o.get("name")) or str(o.get("name")).lower() in ("face", "head"))),
+            f"MPFB_Body_{aid}",
+        )
 
         # Render portrait preview thumbnail if a camera exists
         preview_saved = False
@@ -308,12 +461,14 @@ def create_digital_human_mcp_server(
             aid,
             name=name,
             gender=gender,
+            avatar_type=avatar_type,
+            rig_profile=rig_profile,
             style_summary=style_summary,
             default_voice=default_voice,
             outfit=outfit,
             armature_name=arm_name,
             body_mesh_name=body_name,
-            gnm_backed=True,
+            gnm_backed=(avatar_type == "gnm_legacy"),
         )
         return json.dumps({**save_res, "metadata": meta, "preview_saved": preview_saved}, ensure_ascii=False, indent=2)
 
@@ -362,8 +517,8 @@ def create_digital_human_mcp_server(
         bullets_json: str = "[]",
         screen_obj_name: str = "display_01",
         theme: str = "dark_tech",
-        location_json: str = "[1.15, 0.85, 1.48]",
-        rotation_z_deg: float = -18.0,
+        location_json: str = "[-0.98, 0.72, 1.44]",
+        rotation_z_deg: float = 16.0,
     ) -> str:
         """Render a crisp 16:9 Chinese slide graphic and mount/update it on the 3D studio LED screen (`display_01`)."""
         try:

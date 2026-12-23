@@ -76,15 +76,21 @@ class AvatarStore:
             gender = str(meta.get("gender") or "female")
             if gender not in ("female", "male", "neutral"):
                 gender = "female"
+            avatar_type = str(meta.get("avatar_type") or ("gnm_legacy" if meta.get("gnm_backed") else "mpfb_realistic"))
+            if avatar_type not in ("mpfb_realistic", "vrm_virtual", "custom_upload", "gnm_legacy"):
+                avatar_type = "mpfb_realistic"
+            rig_profile = str(meta.get("rig_profile") or ("gnm" if avatar_type == "gnm_legacy" else ("vrm" if avatar_type == "vrm_virtual" else "mpfb2")))
             out.append(
                 DigitalHumanAvatarInfo(
                     id=child.name,
                     name=str(meta.get("name") or child.name),
                     gender=gender,  # type: ignore[arg-type]
+                    avatar_type=avatar_type,  # type: ignore[arg-type]
+                    rig_profile=rig_profile,
                     style_summary=str(meta.get("style_summary") or ""),
                     default_voice=str(meta.get("default_voice") or "Vivian"),
                     outfit=str(meta.get("outfit") or "smart_casual"),
-                    gnm_backed=bool(meta.get("gnm_backed", True)),
+                    gnm_backed=bool(meta.get("gnm_backed", avatar_type == "gnm_legacy")),
                     has_preview=bool(meta.get("has_preview", False)),
                     created_at=str(meta.get("created_at") or ""),
                 )
@@ -97,12 +103,14 @@ class AvatarStore:
         *,
         name: str,
         gender: str = "female",
+        avatar_type: str = "mpfb_realistic",
+        rig_profile: str = "mpfb2",
         style_summary: str = "",
         default_voice: str = "Vivian",
         outfit: str = "smart_casual",
-        armature_name: str = "GNM_Armature",
-        body_mesh_name: str = "GNM_Body",
-        gnm_backed: bool = True,
+        armature_name: str = "MPFB_Rig",
+        body_mesh_name: str = "MPFB_Body",
+        gnm_backed: bool = False,
         extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         d = self.avatar_dir(avatar_id)
@@ -112,6 +120,8 @@ class AvatarStore:
             "id": d.name,
             "name": name.strip() or d.name,
             "gender": gender if gender in ("female", "male", "neutral") else "female",
+            "avatar_type": avatar_type if avatar_type in ("mpfb_realistic", "vrm_virtual", "custom_upload", "gnm_legacy") else "mpfb_realistic",
+            "rig_profile": rig_profile or "mpfb2",
             "style_summary": style_summary.strip(),
             "default_voice": default_voice.strip() or "Vivian",
             "outfit": outfit.strip() or "smart_casual",
@@ -123,6 +133,23 @@ class AvatarStore:
         }
         (d / "character.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         return payload
+
+    def get_scene_backdrop(self, template: str) -> Path | None:
+        sid = sanitize_asset_id(template, default="tech_studio")
+        for fname in ("backdrop.png", "backdrop.jpg", "backdrop.webp"):
+            p = self.scene_dir(sid) / fname
+            if p.is_file() and p.stat().st_size > 10_000:
+                return p
+        return None
+
+    def list_virtual_studio_backdrops(self) -> list[str]:
+        out: list[str] = []
+        if not self.scenes_dir.is_dir():
+            return out
+        for child in sorted(self.scenes_dir.iterdir()):
+            if child.is_dir() and any((child / fn).is_file() for fn in ("backdrop.png", "backdrop.jpg", "backdrop.webp")):
+                out.append(child.name)
+        return out
 
     def has_scene(self, scene_id: str) -> bool:
         d = self.scene_dir(scene_id)

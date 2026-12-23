@@ -25,6 +25,8 @@ SubtitleStyle = Literal["none", "clean_zh", "viral_bold", "bilingual"]
 DigitalHumanSceneTemplate = Literal["tech_studio", "warm_office", "minimal_stage", "custom"]
 DigitalHumanFraming = Literal["half_body", "close_up", "dynamic_multicam"]
 DigitalHumanGender = Literal["female", "male", "neutral"]
+AvatarType = Literal["mpfb_realistic", "vrm_virtual", "custom_upload", "gnm_legacy"]
+DigitalHumanBackdropMode = Literal["ai_virtual_studio", "full_3d"]
 RunMode = Literal["script", "render"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 RunStage = Literal[
@@ -198,10 +200,12 @@ class DigitalHumanAvatarInfo(BaseModel):
     id: str
     name: str
     gender: DigitalHumanGender = "female"
+    avatar_type: AvatarType = "mpfb_realistic"
+    rig_profile: str = "mpfb2"
     style_summary: str = ""
     default_voice: str = "Vivian"
     outfit: str = "smart_casual"
-    gnm_backed: bool = True
+    gnm_backed: bool = False
     has_preview: bool = False
     created_at: str = ""
 
@@ -243,14 +247,18 @@ class GenerationOptions(BaseModel):
     edit_audio_mode: EditAudioMode = "enhance_original"
     subtitle_style: SubtitleStyle = "clean_zh"
     # Digital human & avatar driven generation options
-    avatar_id: str = "presenter_001"
+    avatar_type: AvatarType = "mpfb_realistic"
+    avatar_id: str = "mpfb_linyu"
+    avatar_upload_id: str = ""
+    avatar_upload_filename: str = ""
     avatar_create_prompt: str = ""
     avatar_gender: DigitalHumanGender = "female"
     avatar_outfit: str = "smart_casual"
     dh_scene_template: DigitalHumanSceneTemplate = "tech_studio"
+    dh_backdrop_mode: DigitalHumanBackdropMode = "ai_virtual_studio"
     dh_scene_prompt: str = ""
     dh_framing: DigitalHumanFraming = "half_body"
-    dh_render_engine: BlenderRenderEngine = "EEVEE"
+    dh_render_engine: BlenderRenderEngine = "CYCLES"
     dh_quality: BlenderQuality = "standard"
     dh_speech_speed: float = 1.0
 
@@ -288,6 +296,9 @@ class NodeCapabilities(BaseModel):
     downloader_plugins: list[DownloaderPluginInfo] = Field(default_factory=list)
     gnm_ready: bool = False
     gnm_models: list[str] = Field(default_factory=list)
+    mpfb_ready: bool = False
+    vrm_addon_ready: bool = False
+    virtual_studio_backdrops: list[str] = Field(default_factory=list)
     digital_human_mcp_ready: bool = False
     avatars: list[DigitalHumanAvatarInfo] = Field(default_factory=list)
     tts_available: bool = False

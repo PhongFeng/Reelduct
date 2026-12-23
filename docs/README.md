@@ -18,7 +18,7 @@
 | 02 | [原生多模态生成](paradigms/02-native-multimodal.md) | `src/reelduct/agent/engines/native_multimodal/` | Qoder CN CLI, Wan 3.0 / HappyWan, 百炼 Token Plan / 直连 API, FFmpeg |
 | 03 | [MCP / Agent 编排（Blender 3D）](paradigms/03-agent-orchestration-blender.md) | `src/reelduct/agent/engines/blender_orchestration/` | Blender 5.3 Metal 无头 Worker, 13 工具 MCP, Codex 概念图, Poly Haven, Qwen3-TTS |
 | 04 | [视频编辑/增强](paradigms/04-video-editing-enhancement.md) | `src/reelduct/agent/engines/video_editing/` | 可插拔 Ghost-Downloader-3, 500MB 流式上传, MLX-Whisper, 12 工具后期 MCP |
-| 05 | [数字人/驱动生成（Google GNM）](paradigms/05-digital-human-gnm.md) | `src/reelduct/agent/engines/digital_human/` | Google GNM Body v4, OpenXR→PCA 求解, 15 中文口型对齐, 13 工具 MCP, 永久角色库 |
+| 05 | [数字人/驱动生成（MPFB2 + VRoid VRM）](paradigms/05-digital-human-gnm.md) | `src/reelduct/agent/engines/digital_human/` | MPFB2 写实精模, VRoid .vrm, 4K AI 虚拟摄影棚 + HDRI, 跨骨架表演层, 16 工具 MCP |
 
 ### 3. 架构决策记录 (`docs/adr/`)
 | 编号 | 决策主题 | 状态 |
@@ -29,6 +29,7 @@
 | [ADR-004](adr/ADR-004-headless-blender53-unix-socket-mcp.md) | Blender 5.3 无头常驻进程 + Unix Socket RPC + 标准 stdio MCP 解耦 | Accepted |
 | [ADR-005](adr/ADR-005-pluggable-downloaders-and-local-editing.md) | 可插拔下载器插件注册表（Ghost-Downloader-3 优先）与本地增强闭环 | Accepted |
 | [ADR-006](adr/ADR-006-gnm-v4-openxr-pca-reusable-avatars.md) | Google GNM v4 纯 NumPy 跨拓扑口型求解与资产/表演分离架构 | Accepted |
+| [ADR-007](adr/ADR-007-mpfb2-vrm-25d-virtual-studio.md) | 数字人 2.0 双轨高精角色（MPFB2 + VRoid .vrm）与 2.5D 虚拟制片摄影棚 | Accepted |
 
 ---
 

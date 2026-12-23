@@ -386,16 +386,24 @@ def load_avatar_blend(
     arm_obj = next((o for o in new_objs if o.type == "ARMATURE"), None)
     body_obj = next((o for o in new_objs if o.type == "MESH" and o.data and o.data.shape_keys), None)
     if body_obj is None:
-        body_obj = next((o for o in new_objs if o.type == "MESH" and "GNM_Body" in o.name), None)
+        body_obj = next((o for o in new_objs if o.type == "MESH" and ("GNM_Body" in o.name or "MPFB_Body" in o.name)), None)
+    if body_obj is None:
+        body_obj = next((o for o in new_objs if o.type == "MESH"), None)
 
-    if arm_obj is not None:
-        arm_obj.location = Vector(location)
-        arm_obj.rotation_euler = Euler((0.0, 0.0, math.radians(rotation_z_deg)), "XYZ")
+    loc_vec = Vector(location)
+    rot_rad = math.radians(rotation_z_deg)
+    root_objs = [o for o in new_objs if o.parent is None]
+    if loc_vec.length > 1e-6 or abs(rot_rad) > 1e-6:
+        for ro in root_objs:
+            ro.location = ro.location + loc_vec
+            ro.rotation_euler = Euler((ro.rotation_euler.x, ro.rotation_euler.y, ro.rotation_euler.z + rot_rad), "XYZ")
 
     return {
         "collection": loaded_col.name if loaded_col else "",
         "armature_name": arm_obj.name if arm_obj else "",
         "body_mesh_name": body_obj.name if body_obj else "",
+        "avatar_type": str(arm_obj.get("reelduct_avatar_type") or "gnm_legacy") if arm_obj else "gnm_legacy",
+        "rig_profile": str(arm_obj.get("reelduct_rig_profile") or "gnm") if arm_obj else "gnm",
         "objects": [o.name for o in new_objs],
     }
 
