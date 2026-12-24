@@ -579,6 +579,10 @@ export const StudioWorkspace: React.FC<Props> = ({
     try {
       const data = await api.getProject(pid);
       setDetail(data);
+      const cachedProj = projects.find((p) => p.id === pid);
+      if (cachedProj && cachedProj.status !== data.project.status) {
+        void onRefreshProjects();
+      }
       setLiveEvents(data.latest_events || []);
       setAspectRatio(data.project.aspect_ratio);
       setVoice(data.project.voice);
@@ -1384,6 +1388,7 @@ export const StudioWorkspace: React.FC<Props> = ({
               ? dhMode === "dance"
                 ? [
                     { k: "模式", v: "舞蹈 MV" },
+                    { k: "导演", v: formatBackendBadge(cliBackend) },
                     { k: "偶像", v: virtualAvatarName },
                     {
                       k: "舞步",
@@ -2784,6 +2789,11 @@ export const StudioWorkspace: React.FC<Props> = ({
                         </option>
                       ))}
                     </select>
+                    {cliBackend === "qoder" && (
+                      <span style={{ fontSize: 11, color: "#b45309", fontWeight: 400, marginTop: 4 }}>
+                        提示：Qoder CN CLI 走 Qoder 官网账号登录额度，不读取百炼 Token Plan 直连 Key；数字人/舞蹈导演建议选 Codex CLI。
+                      </span>
+                    )}
                   </label>
                   <label className="form-label">
                     导演模型
@@ -2987,6 +2997,11 @@ export const StudioWorkspace: React.FC<Props> = ({
                         </option>
                       ))}
                     </select>
+                    {cliBackend === "qoder" && (
+                      <span style={{ fontSize: 11, color: "#b45309", fontWeight: 400, marginTop: 4 }}>
+                        提示：Qoder CN CLI 走 Qoder 官网账号登录额度，不读取百炼 Token Plan 直连 Key；数字人/舞蹈导演建议选 Codex CLI。
+                      </span>
+                    )}
                   </label>
                   <label className="form-label">
                     导演模型
@@ -3183,6 +3198,11 @@ export const StudioWorkspace: React.FC<Props> = ({
                         </option>
                       ))}
                     </select>
+                    {cliBackend === "qoder" && (
+                      <span style={{ fontSize: 11, color: "#b45309", fontWeight: 400, marginTop: 4 }}>
+                        提示：Qoder CN CLI 走 Qoder 官网账号登录额度，不读取百炼 Token Plan 直连 Key；数字人/舞蹈导演建议选 Codex CLI。
+                      </span>
+                    )}
                   </label>
                   <label className="form-label">
                     导演模型
