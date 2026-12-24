@@ -12,7 +12,7 @@ from reelduct.core.models import DigitalHumanAvatarInfo
 SAFE_ASSET_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{1,48}$")
 
 
-def sanitize_asset_id(raw: str, default: str = "presenter_001") -> str:
+def sanitize_asset_id(raw: str, default: str = "vroid_sakura") -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (raw or "").strip()).strip("_-")
     if not cleaned or not SAFE_ASSET_ID_RE.match(cleaned):
         return default
@@ -76,10 +76,11 @@ class AvatarStore:
             gender = str(meta.get("gender") or "female")
             if gender not in ("female", "male", "neutral"):
                 gender = "female"
-            avatar_type = str(meta.get("avatar_type") or ("gnm_legacy" if meta.get("gnm_backed") else "mpfb_realistic"))
-            if avatar_type not in ("mpfb_realistic", "vrm_virtual", "custom_upload", "gnm_legacy"):
-                avatar_type = "mpfb_realistic"
-            rig_profile = str(meta.get("rig_profile") or ("gnm" if avatar_type == "gnm_legacy" else ("vrm" if avatar_type == "vrm_virtual" else "mpfb2")))
+            raw_type = str(meta.get("avatar_type") or ("gnm_legacy" if meta.get("gnm_backed") else "vrm_virtual"))
+            if raw_type == "mpfb_realistic":
+                continue
+            avatar_type = raw_type if raw_type in ("vrm_virtual", "custom_upload", "gnm_legacy") else "vrm_virtual"
+            rig_profile = str(meta.get("rig_profile") or ("gnm" if avatar_type == "gnm_legacy" else "vrm"))
             out.append(
                 DigitalHumanAvatarInfo(
                     id=child.name,
@@ -103,13 +104,13 @@ class AvatarStore:
         *,
         name: str,
         gender: str = "female",
-        avatar_type: str = "mpfb_realistic",
-        rig_profile: str = "mpfb2",
+        avatar_type: str = "vrm_virtual",
+        rig_profile: str = "vrm",
         style_summary: str = "",
-        default_voice: str = "Vivian",
+        default_voice: str = "Serena",
         outfit: str = "smart_casual",
-        armature_name: str = "MPFB_Rig",
-        body_mesh_name: str = "MPFB_Body",
+        armature_name: str = "VRM_Rig",
+        body_mesh_name: str = "Face",
         gnm_backed: bool = False,
         extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -120,8 +121,8 @@ class AvatarStore:
             "id": d.name,
             "name": name.strip() or d.name,
             "gender": gender if gender in ("female", "male", "neutral") else "female",
-            "avatar_type": avatar_type if avatar_type in ("mpfb_realistic", "vrm_virtual", "custom_upload", "gnm_legacy") else "mpfb_realistic",
-            "rig_profile": rig_profile or "mpfb2",
+            "avatar_type": avatar_type if avatar_type in ("vrm_virtual", "custom_upload", "gnm_legacy") else "vrm_virtual",
+            "rig_profile": rig_profile or "vrm",
             "style_summary": style_summary.strip(),
             "default_voice": default_voice.strip() or "Vivian",
             "outfit": outfit.strip() or "smart_casual",

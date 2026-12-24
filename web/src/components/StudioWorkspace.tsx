@@ -15,6 +15,7 @@ import {
   Save,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -124,19 +125,19 @@ const VIDEO_EDITING_STARTERS = [
 
 const DIGITAL_HUMAN_STARTERS = [
   {
-    title: "写实主播 · 温暖书房深度洞察",
+    title: "星野樱 · 科技演播室产品发布",
     prompt:
-      "在温暖书架办公室 4K 虚化影棚中，由写实 3D 主播自然微笑开场挥手，分享「为什么 2.5D 虚拟制片摄影棚与 MPFB2 精模能让本地数字人质感跃升」，讲到核心要点时配合开放式双手讲解手势，全程精准中文口型与电影感浅景深。",
+      "在现代科技胡桃木格栅演播室里，由虚拟主播星野樱开场微笑挥手问好，介绍 Reelduct 虚拟数字人制片工作流与本地 Qwen3-TTS 音色一致化能力，提到「三大亮点」时配合计数手势与指向悬浮玻璃大屏 display_01，最后微笑致谢。",
   },
   {
-    title: "虚拟主播 · 科技演播室产品发布",
+    title: "晴川莲 · 温暖书房深度分享",
     prompt:
-      "在现代科技胡桃木格栅演播室里，由 VRoid 虚拟主播开场挥手问好并介绍 Reelduct 2.0 的双轨数字人架构与本地 Qwen3-TTS 音色一致化能力，提到「三大突破」时配合计数手势与指向悬浮玻璃大屏 display_01，最后微笑致谢。",
+      "在温暖书架办公室 4K 虚化影棚中，由虚拟主播晴川莲自然开场问好，分享「为什么 4K 虚拟制片摄影棚搭配本地算力能让创作者高效产出高质量口播内容」，讲到核心观点时配合开放式双手讲解手势，全程精准中文口型与电影感浅景深。",
   },
   {
     title: "极简发布会 · 旗舰双机位宣讲",
     prompt:
-      "在极简 Apple Keynote 风格影棚舞台前采用双机位中景与近景切换，数字人主播干练介绍新一代本地算力 AI 视频制片工作站：零云端排队、声纹高度一致、写实与虚拟角色跨场景长期复用。",
+      "在极简 Apple Keynote 风格影棚舞台前采用双机位中景与近景切换，虚拟主播干练介绍新一代本地算力 AI 视频制片工作站：零云端排队、声纹高度一致、支持上传自定义 .vrm 模型跨影棚长期复用。",
   },
 ];
 
@@ -205,6 +206,75 @@ function formatParadigmShort(paradigm: string): string {
   if (paradigm === "digital_human") return "数字人";
   return "代码视频";
 }
+
+function truncateTitle20(raw: string): string {
+  const clean = (raw || "").replace(/\s+/g, " ").trim();
+  const chars = Array.from(clean);
+  if (chars.length <= 20) return clean;
+  return `${chars.slice(0, 20).join("")}…`;
+}
+
+const SCENE_LABELS: Record<string, string> = {
+  tech_studio: "科技演播室",
+  warm_office: "温暖书房",
+  minimal_stage: "极简发布会",
+  custom: "AI 定制影棚",
+};
+
+const FRAMING_LABELS: Record<string, string> = {
+  half_body: "半身中景",
+  close_up: "口型特写",
+  dynamic_multicam: "双机位",
+};
+
+const BLENDER_STYLE_LABELS: Record<string, string> = {
+  stylized_3d: "风格化 3D",
+  mecha_scifi: "科幻机甲",
+  product_arch: "产品微缩",
+  lowpoly_explainer: "低多边形",
+};
+
+const QUALITY_LABELS: Record<string, string> = {
+  preview: "快速预览",
+  standard: "标准画质",
+  cinema: "1080p 精渲",
+};
+
+const EDIT_GOAL_LABELS: Record<string, string> = {
+  auto_enhance: "全面精修",
+  social_reframe: "横转竖二创",
+  highlight_cut: "高能精剪",
+  dub_and_subtitle: "重配解说",
+  clean_watermark: "去水印修复",
+};
+
+const COLOR_GRADE_LABELS: Record<string, string> = {
+  natural_clean: "清透自然",
+  warm_cinema: "暖调电影",
+  cool_tech: "冷调科技",
+  vivid_commercial: "鲜明商业",
+  none: "原片色彩",
+};
+
+const EDIT_AUDIO_LABELS: Record<string, string> = {
+  enhance_original: "原声增强",
+  keep_original: "保留原声",
+  voiceover_duck: "压原声+配音",
+  dub_replace: "替换配音",
+};
+
+const SUBTITLE_STYLE_LABELS: Record<string, string> = {
+  clean_zh: "清爽字幕",
+  viral_bold: "爆款大字",
+  bilingual: "中英双语",
+  none: "无字幕",
+};
+
+const NATIVE_AUDIO_LABELS: Record<string, string> = {
+  native_audio: "原生音画",
+  tts_voiceover: "叠加配音",
+  silent: "无声画面",
+};
 
 export const StudioWorkspace: React.FC<Props> = ({
   selectedParadigm,
@@ -279,23 +349,33 @@ export const StudioWorkspace: React.FC<Props> = ({
   >("enhance_original");
   const [subtitleStyle, setSubtitleStyle] = useState<"clean_zh" | "viral_bold" | "bilingual" | "none">("clean_zh");
 
-  // Digital Human 2.0 (MPFB2 Realistic + VRoid .vrm Virtual + 2.5D Virtual Production Studio) state
-  const [avatarType, setAvatarType] = useState<"mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy">("mpfb_realistic");
-  const [avatarId, setAvatarId] = useState("mpfb_linyu");
+  // Virtual Digital Human (VRoid .vrm + Custom .vrm/.glb/.fbx + 2.5D 4K Virtual Production Studio) state
+  const [avatarType, setAvatarType] = useState<"vrm_virtual" | "custom_upload" | "gnm_legacy">("vrm_virtual");
+  const [avatarId, setAvatarId] = useState("vroid_sakura");
   const [avatarUploadId, setAvatarUploadId] = useState("");
   const [avatarUploadFilename, setAvatarUploadFilename] = useState("");
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [createNewAvatar, setCreateNewAvatar] = useState(false);
-  const [avatarCreatePrompt, setAvatarCreatePrompt] = useState("");
   const [avatarGender, setAvatarGender] = useState<"female" | "male" | "neutral">("female");
-  const [avatarOutfit, setAvatarOutfit] = useState("formal_suit");
-  const [dhSceneTemplate, setDhSceneTemplate] = useState<"tech_studio" | "warm_office" | "minimal_stage" | "custom">("warm_office");
+  const [avatarOutfit, setAvatarOutfit] = useState("smart_casual");
+  const [dhSceneTemplate, setDhSceneTemplate] = useState<"tech_studio" | "warm_office" | "minimal_stage" | "custom">("tech_studio");
   const [dhScenePrompt, setDhScenePrompt] = useState("");
   const [dhFraming, setDhFraming] = useState<"half_body" | "close_up" | "dynamic_multicam">("half_body");
-  const [dhRenderEngine, setDhRenderEngine] = useState<"CYCLES" | "EEVEE">("CYCLES");
+  const [dhRenderEngine, setDhRenderEngine] = useState<"CYCLES" | "EEVEE">("EEVEE");
   const [dhQuality, setDhQuality] = useState<"preview" | "standard" | "cinema">("standard");
   const [dhFps, setDhFps] = useState<number>(24);
   const [dhSpeechSpeed, setDhSpeechSpeed] = useState<number>(1.0);
+
+  // Parameter Settings Modal state (keeps center pane clean & spacious)
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+
+  useEffect(() => {
+    if (!showSettingsModal) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setShowSettingsModal(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showSettingsModal]);
 
   const [submitting, setSubmitting] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -339,7 +419,6 @@ export const StudioWorkspace: React.FC<Props> = ({
   const activeCliPool = isOrchestration || isEditing || isDigitalHuman ? orchestratorClis : cliBackends;
   const downloaderPlugins = onlineNode?.capabilities?.downloader_plugins || [];
   const nodeAvatars = onlineNode?.capabilities?.avatars || [];
-  const selectedAvatarExists = nodeAvatars.some((a) => a.id === avatarId);
   const activeBackendInfo = activeCliPool.find((b) => b.id === cliBackend) || null;
   const qoderBackendInfo = cliBackends.find((b) => b.id === "qoder") || null;
   const availableModels = activeBackendInfo?.models || [];
@@ -424,14 +503,17 @@ export const StudioWorkspace: React.FC<Props> = ({
         setCliBackend(data.project.cli_backend || "codex");
         setModel(data.project.model || "");
         if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
-        if (data.project.avatar_type) setAvatarType(data.project.avatar_type);
-        setAvatarId(data.project.avatar_id || "mpfb_linyu");
+        const safeType = data.project.avatar_type === "custom_upload" ? "custom_upload" : "vrm_virtual";
+        setAvatarType(safeType);
+        setAvatarId(
+          data.project.avatar_id && !data.project.avatar_id.startsWith("mpfb_")
+            ? data.project.avatar_id
+            : "vroid_sakura"
+        );
         setAvatarUploadId(data.project.avatar_upload_id || "");
         setAvatarUploadFilename(data.project.avatar_upload_filename || "");
-        setCreateNewAvatar(false);
-        setAvatarCreatePrompt(data.project.avatar_create_prompt || "");
         if (data.project.avatar_gender) setAvatarGender(data.project.avatar_gender);
-        setAvatarOutfit(data.project.avatar_outfit || "formal_suit");
+        setAvatarOutfit(data.project.avatar_outfit || "smart_casual");
         if (data.project.dh_scene_template) setDhSceneTemplate(data.project.dh_scene_template);
         setDhScenePrompt(data.project.dh_scene_prompt || "");
         if (data.project.dh_framing) setDhFraming(data.project.dh_framing);
@@ -610,10 +692,10 @@ export const StudioWorkspace: React.FC<Props> = ({
         reasoning_effort: reasoningEffort,
         enable_subtitles: enableSubtitles,
         avatar_type: avatarType,
-        avatar_id: avatarId.trim() || (avatarType === "vrm_virtual" ? "vroid_sakura" : "mpfb_linyu"),
+        avatar_id: avatarId.trim() || "vroid_sakura",
         avatar_upload_id: avatarType === "custom_upload" ? avatarUploadId.trim() : "",
         avatar_upload_filename: avatarType === "custom_upload" ? avatarUploadFilename.trim() : "",
-        avatar_create_prompt: avatarCreatePrompt.trim(),
+        avatar_create_prompt: "",
         avatar_gender: avatarGender,
         avatar_outfit: avatarOutfit,
         dh_scene_template: dhSceneTemplate,
@@ -662,7 +744,6 @@ export const StudioWorkspace: React.FC<Props> = ({
       setAvatarType("custom_upload");
       const baseId = res.filename.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 28) || "custom_avatar";
       setAvatarId(`custom_${baseId}`);
-      setCreateNewAvatar(true);
       if (file.name.toLowerCase().endsWith(".vrm")) {
         setDhRenderEngine("EEVEE");
       }
@@ -685,6 +766,10 @@ export const StudioWorkspace: React.FC<Props> = ({
         setError("请先选择并上传一个本地视频文件（支持 MP4 / MOV / MKV / WebM，≤500MB）");
         return;
       }
+    }
+    if (isDigitalHuman && !selectedId && avatarType === "custom_upload" && !avatarUploadId.trim()) {
+      setError("当前选择了「上传自定义模型」，请先点击「参数设置」上传 .vrm / .glb / .fbx 模型文件，或切换为预置 VRoid 虚拟主播");
+      return;
     }
     setError("");
     setSubmitting(true);
@@ -991,7 +1076,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                           : p.paradigm === "video_editing"
                           ? p.color_grade_preset || "natural_clean"
                           : p.paradigm === "digital_human"
-                          ? `${p.avatar_id || "presenter_001"} · ${p.dh_scene_template || "tech_studio"}`
+                          ? `${p.avatar_id || "vroid_sakura"} · ${SCENE_LABELS[p.dh_scene_template || "tech_studio"] || p.dh_scene_template || "科技演播室"}`
                           : p.voice}
                       </span>
                       <span className={`badge ${sm.badge}`} style={{ padding: "1px 6px", fontSize: 10.5 }}>
@@ -1007,725 +1092,110 @@ export const StudioWorkspace: React.FC<Props> = ({
 
         {/* Center Pane: Director Chat & Controls */}
         <section className="pane pane-chat">
-          <div className="pane-head">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, flexWrap: "wrap" }}>
-              <strong
-                style={{
-                  fontSize: 13.5,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {detail
-                  ? detail.project.title
-                  : isNative
-                  ? "新建原生多模态视频"
-                  : isOrchestration
-                  ? "新建 Blender 3D 编排视频"
-                  : isEditing
-                  ? "新建视频编辑与增强任务"
-                  : isDigitalHuman
-                  ? "新建数字人驱动视频"
-                  : "新建代码程序化视频"}
-              </strong>
-              {statusMeta && (
-                <span className={`badge ${statusMeta.badge}`}>{statusMeta.label}</span>
-              )}
-            </div>
-            <span className={`badge ${hasOnlineNode ? "badge-active" : "badge-red"}`}>
-              {hasOnlineNode ? "算力在线" : "节点离线"}
-            </span>
-          </div>
+          {(() => {
+            const fullHeaderTitle = detail
+              ? detail.project.title
+              : isNative
+              ? "新建原生多模态视频"
+              : isOrchestration
+              ? "新建 Blender 3D 编排视频"
+              : isEditing
+              ? "新建视频编辑与增强任务"
+              : isDigitalHuman
+              ? "新建虚拟数字人视频"
+              : "新建代码程序化视频";
+            return (
+              <div className="pane-head">
+                <div className="pane-head-title-row">
+                  <strong className="pane-title-single" title={fullHeaderTitle}>
+                    {truncateTitle20(fullHeaderTitle)}
+                  </strong>
+                  {statusMeta && (
+                    <span className={`badge pane-head-badge ${statusMeta.badge}`}>{statusMeta.label}</span>
+                  )}
+                </div>
+                <span className={`badge pane-head-badge ${hasOnlineNode ? "badge-active" : "badge-red"}`}>
+                  {hasOnlineNode ? "算力在线" : "节点离线"}
+                </span>
+              </div>
+            );
+          })()}
 
-          {/* Model & Generation Settings Bar — adapts cleanly to active paradigm */}
-          {isNative ? (
-            <div className="studio-toolbar">
-              <label className="field-inline">
-                脚本模型 (Qoder)
-                <select className="select" value={qoderModel} onChange={(e) => setQoderModel(e.target.value)}>
-                  {qoderAvailableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
+          {/* Compact Single-Row Parameter Summary Bar -> opens Settings Modal */}
+          {(() => {
+            const virtualAvatarName =
+              avatarType === "custom_upload"
+                ? avatarUploadFilename || "自定义模型"
+                : nodeAvatars.find((a) => a.id === avatarId)?.name ||
+                  (avatarId === "vroid_ren" ? "晴川莲" : avatarId === "vroid_seed" ? "小芽" : "星野樱");
+            const activeModelShort = model || resolvedDefaultModel || "默认模型";
+            const summaryChips: Array<{ k: string; v: string }> = isNative
+              ? [
+                  { k: "模型", v: videoModel },
+                  { k: "通道", v: videoProvider === "direct_api" ? "API直连" : "Qoder" },
+                  { k: "画质", v: videoResolution },
+                  { k: "比例", v: aspectRatio },
+                  { k: "音频", v: NATIVE_AUDIO_LABELS[nativeAudioMode] || nativeAudioMode },
+                ]
+              : isOrchestration
+              ? [
+                  { k: "风格", v: BLENDER_STYLE_LABELS[blenderStyle] || blenderStyle },
+                  { k: "引擎", v: blenderRenderEngine },
+                  { k: "画质", v: QUALITY_LABELS[blenderQuality] || blenderQuality },
+                  { k: "比例", v: aspectRatio },
+                  { k: "音色", v: voice },
+                ]
+              : isEditing
+              ? [
+                  { k: "目标", v: EDIT_GOAL_LABELS[editGoalPreset] || editGoalPreset },
+                  { k: "调色", v: COLOR_GRADE_LABELS[colorGradePreset] || colorGradePreset },
+                  { k: "比例", v: aspectRatio },
+                  { k: "音频", v: EDIT_AUDIO_LABELS[editAudioMode] || editAudioMode },
+                  { k: "字幕", v: SUBTITLE_STYLE_LABELS[subtitleStyle] || subtitleStyle },
+                ]
+              : isDigitalHuman
+              ? [
+                  { k: "虚拟人", v: virtualAvatarName },
+                  { k: "影棚", v: SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate },
+                  { k: "引擎", v: dhRenderEngine },
+                  { k: "景别", v: FRAMING_LABELS[dhFraming] || dhFraming },
+                  { k: "比例", v: aspectRatio },
+                  { k: "音色", v: voice },
+                ]
+              : [
+                  { k: "CLI", v: formatBackendBadge(cliBackend) },
+                  { k: "模型", v: activeModelShort },
+                  { k: "比例", v: aspectRatio },
+                  { k: "音色", v: voice },
+                ];
+
+            return (
+              <div className="params-summary-bar">
+                <div className="params-chips">
+                  {summaryChips.map((chip) => (
+                    <button
+                      key={chip.k}
+                      type="button"
+                      className="param-chip"
+                      onClick={() => setShowSettingsModal(true)}
+                      title="点击修改生成参数"
+                    >
+                      <span className="param-chip-key">{chip.k}</span>
+                      <span>{chip.v}</span>
+                    </button>
                   ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                生成通道
-                <select
-                  className="select"
-                  value={videoProvider}
-                  onChange={(e) => setVideoProvider(e.target.value as "qoder_agent" | "direct_api")}
+                </div>
+                <button
+                  type="button"
+                  className="params-open-btn"
+                  onClick={() => setShowSettingsModal(true)}
                 >
-                  <option value="qoder_agent">Qoder Agent (Token Plan)</option>
-                  <option value="direct_api">
-                    API Key 直连{directApiConfigured ? " · 已配置" : " · 未配 Key"}
-                  </option>
-                </select>
-              </label>
-              <label className="field-inline">
-                视频模型
-                <select
-                  className="select"
-                  value={videoModel}
-                  onChange={(e) =>
-                    setVideoModel(e.target.value as "happywan" | "happywan_prime" | "wan" | "wan_prime")
-                  }
-                >
-                  {videoModelsList.map((vm) => (
-                    <option key={vm.id} value={vm.id}>
-                      {vm.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                比例
-                <select
-                  className="select"
-                  value={aspectRatio}
-                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
-                >
-                  {aspectRatios.map((a) => (
-                    <option key={a.ratio} value={a.ratio}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                清晰度
-                <select
-                  className="select"
-                  value={videoResolution}
-                  onChange={(e) => setVideoResolution(e.target.value as "720P" | "1080P")}
-                >
-                  <option value="720P">720P (推荐)</option>
-                  <option value="1080P">1080P 高清</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                音频
-                <select
-                  className="select"
-                  value={nativeAudioMode}
-                  onChange={(e) =>
-                    setNativeAudioMode(e.target.value as "native_audio" | "tts_voiceover" | "silent")
-                  }
-                >
-                  <option value="native_audio">原生音画同步</option>
-                  <option value="tts_voiceover">叠加本地 Qwen3-TTS 配音</option>
-                  <option value="silent">无声画面</option>
-                </select>
-              </label>
-              {nativeAudioMode === "tts_voiceover" && (
-                <label className="field-inline">
-                  音色
-                  <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </div>
-          ) : isOrchestration ? (
-            <div className="studio-toolbar">
-              <label className="field-inline">
-                导演 CLI
-                <select
-                  className="select"
-                  value={cliBackend}
-                  onChange={(e) => {
-                    setCliBackend(e.target.value);
-                    setModel("");
-                  }}
-                >
-                  {(orchestratorClis.length > 0
-                    ? orchestratorClis
-                    : [
-                        { id: "codex", label: "Codex CLI" },
-                        { id: "antigravity", label: "Antigravity CLI (agy)" },
-                        { id: "qoder", label: "Qoder CN CLI" },
-                      ]
-                  ).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                模型
-                <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-                  <option value="">
-                    默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
-                  </option>
-                  {availableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label} ({m.id})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                3D 风格
-                <select
-                  className="select"
-                  value={blenderStyle}
-                  onChange={(e) =>
-                    setBlenderStyle(
-                      e.target.value as "stylized_3d" | "mecha_scifi" | "product_arch" | "lowpoly_explainer"
-                    )
-                  }
-                >
-                  <option value="stylized_3d">风格化 3D 动画</option>
-                  <option value="mecha_scifi">科幻机甲 / 工业</option>
-                  <option value="product_arch">产品展示 / 微缩建筑</option>
-                  <option value="lowpoly_explainer">低多边形 3D 科普</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                概念参考图
-                <select
-                  className="select"
-                  value={conceptImageSource}
-                  onChange={(e) =>
-                    setConceptImageSource(e.target.value as "auto" | "codex_native" | "token_plan" | "skip")
-                  }
-                >
-                  <option value="auto">自动（Codex 原生生图优先）</option>
-                  <option value="codex_native">Codex 原生生图</option>
-                  <option value="token_plan">百炼 Token Plan ({imageModel})</option>
-                  <option value="skip">跳过（直接 3D 建模）</option>
-                </select>
-              </label>
-              {conceptImageSource === "token_plan" && (
-                <label className="field-inline">
-                  生图模型
-                  <select
-                    className="select"
-                    value={imageModel}
-                    onChange={(e) => setImageModel(e.target.value as "qwen-image-3.0-pro" | "wan2.7-image-pro")}
-                  >
-                    <option value="qwen-image-3.0-pro">Qwen-Image 3.0 Pro</option>
-                    <option value="wan2.7-image-pro">Wan 2.7 Image Pro</option>
-                  </select>
-                </label>
-              )}
-              <label className="field-inline">
-                渲染引擎
-                <select
-                  className="select"
-                  value={blenderRenderEngine}
-                  onChange={(e) => setBlenderRenderEngine(e.target.value as "CYCLES" | "EEVEE")}
-                >
-                  <option value="CYCLES">Cycles Metal GPU (电影光影)</option>
-                  <option value="EEVEE">EEVEE Metal (实时极速)</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                画质
-                <select
-                  className="select"
-                  value={blenderQuality}
-                  onChange={(e) => setBlenderQuality(e.target.value as "preview" | "standard" | "cinema")}
-                >
-                  <option value="preview">快速预览 (720p · 20spp)</option>
-                  <option value="standard">标准成片 (720p · 36spp)</option>
-                  <option value="cinema">电影精渲 (1080p · 72spp)</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                比例
-                <select
-                  className="select"
-                  value={aspectRatio}
-                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
-                >
-                  {aspectRatios.map((a) => (
-                    <option key={a.ratio} value={a.ratio}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                帧率
-                <select
-                  className="select"
-                  value={blenderFps}
-                  onChange={(e) => setBlenderFps(Number(e.target.value))}
-                >
-                  <option value={24}>24 fps (电影感)</option>
-                  <option value={30}>30 fps (流畅)</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                音色
-                <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
-                  {voices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline" style={{ cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={enableSubtitles}
-                  onChange={(e) => setEnableSubtitles(e.target.checked)}
-                />
-                中文字幕
-              </label>
-            </div>
-          ) : isEditing ? (
-            <div className="studio-toolbar">
-              <label className="field-inline">
-                导演 CLI
-                <select
-                  className="select"
-                  value={cliBackend}
-                  onChange={(e) => {
-                    setCliBackend(e.target.value);
-                    setModel("");
-                  }}
-                >
-                  {(orchestratorClis.length > 0
-                    ? orchestratorClis
-                    : [
-                        { id: "codex", label: "Codex CLI" },
-                        { id: "antigravity", label: "Antigravity CLI (agy)" },
-                        { id: "qoder", label: "Qoder CN CLI" },
-                      ]
-                  ).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                模型
-                <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-                  <option value="">
-                    默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
-                  </option>
-                  {availableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label} ({m.id})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                增强预设
-                <select
-                  className="select"
-                  value={editGoalPreset}
-                  onChange={(e) =>
-                    setEditGoalPreset(
-                      e.target.value as
-                        | "auto_enhance"
-                        | "social_reframe"
-                        | "highlight_cut"
-                        | "dub_and_subtitle"
-                        | "clean_watermark"
-                    )
-                  }
-                >
-                  <option value="auto_enhance">全面画质与音画精修</option>
-                  <option value="social_reframe">横屏转竖屏社媒二创</option>
-                  <option value="highlight_cut">高能精剪去冗余</option>
-                  <option value="dub_and_subtitle">AI 重配解说 + 字幕</option>
-                  <option value="clean_watermark">去水印与洁净修复</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                输出比例
-                <select
-                  className="select"
-                  value={aspectRatio}
-                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
-                >
-                  {aspectRatios.map((a) => (
-                    <option key={a.ratio} value={a.ratio}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                调色风格
-                <select
-                  className="select"
-                  value={colorGradePreset}
-                  onChange={(e) =>
-                    setColorGradePreset(
-                      e.target.value as "natural_clean" | "warm_cinema" | "cool_tech" | "vivid_commercial" | "none"
-                    )
-                  }
-                >
-                  <option value="natural_clean">清透自然增强</option>
-                  <option value="warm_cinema">暖调电影质感</option>
-                  <option value="cool_tech">冷调科技高反差</option>
-                  <option value="vivid_commercial">鲜明商业广告</option>
-                  <option value="none">保持原片色彩</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                音频处理
-                <select
-                  className="select"
-                  value={editAudioMode}
-                  onChange={(e) =>
-                    setEditAudioMode(
-                      e.target.value as "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck"
-                    )
-                  }
-                >
-                  <option value="enhance_original">原声人声增强 (-16 LUFS)</option>
-                  <option value="keep_original">保留原声不做处理</option>
-                  <option value="voiceover_duck">压低原声 + Qwen3-TTS 解说</option>
-                  <option value="dub_replace">Qwen3-TTS 替换全片配音</option>
-                </select>
-              </label>
-              {(editAudioMode === "dub_replace" || editAudioMode === "voiceover_duck") && (
-                <label className="field-inline">
-                  音色
-                  <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label className="field-inline">
-                字幕样式
-                <select
-                  className="select"
-                  value={subtitleStyle}
-                  onChange={(e) =>
-                    setSubtitleStyle(e.target.value as "clean_zh" | "viral_bold" | "bilingual" | "none")
-                  }
-                >
-                  <option value="clean_zh">清爽中文安全区</option>
-                  <option value="viral_bold">短视频醒目大字</option>
-                  <option value="bilingual">中英双语字幕</option>
-                  <option value="none">不烧录字幕</option>
-                </select>
-              </label>
-              <label className="field-inline" style={{ cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={enableDenoise}
-                  onChange={(e) => setEnableDenoise(e.target.checked)}
-                />
-                画面降噪
-              </label>
-              <label className="field-inline" style={{ cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={enableStabilize}
-                  onChange={(e) => setEnableStabilize(e.target.checked)}
-                />
-                画面防抖
-              </label>
-              <label className="field-inline" style={{ cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={autoRemoveSilence}
-                  onChange={(e) => setAutoRemoveSilence(e.target.checked)}
-                />
-                自动去静音
-              </label>
-            </div>
-          ) : isDigitalHuman ? (
-            <div className="studio-toolbar">
-              <label className="field-inline">
-                导演 CLI
-                <select
-                  className="select"
-                  value={cliBackend}
-                  onChange={(e) => {
-                    setCliBackend(e.target.value);
-                    setModel("");
-                  }}
-                >
-                  {(orchestratorClis.length > 0
-                    ? orchestratorClis
-                    : [
-                        { id: "codex", label: "Codex CLI" },
-                        { id: "antigravity", label: "Antigravity CLI (agy)" },
-                        { id: "qoder", label: "Qoder CN CLI" },
-                      ]
-                  ).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                模型
-                <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-                  <option value="">
-                    默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
-                  </option>
-                  {availableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label} ({m.id})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                角色轨道
-                <select
-                  className="select"
-                  value={avatarType}
-                  onChange={(e) => {
-                    const nextType = e.target.value as "mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy";
-                    setAvatarType(nextType);
-                    setCreateNewAvatar(nextType === "custom_upload");
-                    if (nextType === "vrm_virtual") {
-                      setDhRenderEngine("EEVEE");
-                      const firstVrm = nodeAvatars.find((a) => a.avatar_type === "vrm_virtual" || a.id.startsWith("vroid_"));
-                      setAvatarId(firstVrm ? firstVrm.id : "vroid_sakura");
-                      if (firstVrm?.default_voice) setVoice(firstVrm.default_voice);
-                    } else if (nextType === "mpfb_realistic") {
-                      setDhRenderEngine("CYCLES");
-                      const firstMpfb = nodeAvatars.find((a) => a.avatar_type === "mpfb_realistic" || a.id.startsWith("mpfb_"));
-                      setAvatarId(firstMpfb ? firstMpfb.id : "mpfb_linyu");
-                      if (firstMpfb?.default_voice) setVoice(firstMpfb.default_voice);
-                    }
-                  }}
-                >
-                  <option value="mpfb_realistic">写实 3D 人类 (MPFB2 精模)</option>
-                  <option value="vrm_virtual">虚拟主播 (VRoid .vrm)</option>
-                  <option value="custom_upload">上传自定义 .vrm / .glb</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                数字人角色
-                <select
-                  className="select"
-                  value={createNewAvatar ? "__new__" : avatarId}
-                  onChange={(e) => {
-                    if (e.target.value === "__new__") {
-                      setCreateNewAvatar(true);
-                      const prefix = avatarType === "vrm_virtual" ? "vroid_" : "mpfb_";
-                      setAvatarId(`${prefix}custom_${String(nodeAvatars.length + 1).padStart(2, "0")}`);
-                    } else {
-                      setCreateNewAvatar(false);
-                      setAvatarId(e.target.value);
-                      const found = nodeAvatars.find((a) => a.id === e.target.value);
-                      if (found) {
-                        if (found.avatar_type) {
-                          setAvatarType(found.avatar_type);
-                          setDhRenderEngine(found.avatar_type === "vrm_virtual" ? "EEVEE" : "CYCLES");
-                        }
-                        setAvatarGender(found.gender);
-                        setAvatarOutfit(found.outfit);
-                        if (found.default_voice) setVoice(found.default_voice);
-                      }
-                    }
-                  }}
-                >
-                  {nodeAvatars
-                    .filter((av) =>
-                      avatarType === "custom_upload"
-                        ? true
-                        : avatarType === "vrm_virtual"
-                        ? av.avatar_type === "vrm_virtual" || av.id.startsWith("vroid_")
-                        : av.avatar_type === "mpfb_realistic" || av.id.startsWith("mpfb_")
-                    )
-                    .map((av) => (
-                      <option key={av.id} value={av.id}>
-                        {av.avatar_type === "vrm_virtual" ? "[虚拟] " : "[写实] "}
-                        {av.name} ({av.id})
-                      </option>
-                    ))}
-                  {!nodeAvatars.some((a) => a.id === "mpfb_linyu") && avatarType === "mpfb_realistic" && (
-                    <option value="mpfb_linyu">[写实] 林语 (MPFB2 默认女主播)</option>
-                  )}
-                  {!nodeAvatars.some((a) => a.id === "vroid_sakura") && avatarType === "vrm_virtual" && (
-                    <option value="vroid_sakura">[虚拟] 星野樱 (VRoid 默认女主播)</option>
-                  )}
-                  <option value="__new__">+ 新建定制角色</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                演播影棚
-                <select
-                  className="select"
-                  value={dhSceneTemplate}
-                  onChange={(e) =>
-                    setDhSceneTemplate(
-                      e.target.value as "tech_studio" | "warm_office" | "minimal_stage" | "custom"
-                    )
-                  }
-                >
-                  <option value="warm_office">温暖书房影棚 (4K 虚化)</option>
-                  <option value="tech_studio">旗舰科技演播室 (4K 虚化)</option>
-                  <option value="minimal_stage">极简发布会舞台 (4K 虚化)</option>
-                  <option value="custom">AI 定制实景摄影棚</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                景别运镜
-                <select
-                  className="select"
-                  value={dhFraming}
-                  onChange={(e) =>
-                    setDhFraming(e.target.value as "half_body" | "close_up" | "dynamic_multicam")
-                  }
-                >
-                  <option value="half_body">半身主播中景</option>
-                  <option value="close_up">人物口型特写</option>
-                  <option value="dynamic_multicam">双机位动态切换</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                渲染引擎
-                <select
-                  className="select"
-                  value={dhRenderEngine}
-                  onChange={(e) => setDhRenderEngine(e.target.value as "CYCLES" | "EEVEE")}
-                >
-                  <option value="EEVEE">EEVEE Metal (实时极速推荐)</option>
-                  <option value="CYCLES">Cycles Metal GPU (电影光影)</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                画质
-                <select
-                  className="select"
-                  value={dhQuality}
-                  onChange={(e) => setDhQuality(e.target.value as "preview" | "standard" | "cinema")}
-                >
-                  <option value="preview">快速预览 (720p)</option>
-                  <option value="standard">标准成片 (720p 精渲)</option>
-                  <option value="cinema">1080p 精渲</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                比例
-                <select
-                  className="select"
-                  value={aspectRatio}
-                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
-                >
-                  {aspectRatios.map((a) => (
-                    <option key={a.ratio} value={a.ratio}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                帧率
-                <select
-                  className="select"
-                  value={dhFps}
-                  onChange={(e) => setDhFps(Number(e.target.value))}
-                >
-                  <option value={24}>24 fps (推荐)</option>
-                  <option value={30}>30 fps (流畅)</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                音色
-                <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
-                  {voices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline" style={{ cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={enableSubtitles}
-                  onChange={(e) => setEnableSubtitles(e.target.checked)}
-                />
-                中文字幕
-              </label>
-            </div>
-          ) : (
-            <div className="studio-toolbar">
-              <label className="field-inline">
-                CLI
-                <select
-                  className="select"
-                  value={cliBackend === "antigravity" ? "antigravity" : "codex"}
-                  onChange={(e) => {
-                    setCliBackend(e.target.value);
-                    setModel("");
-                  }}
-                >
-                  <option value="codex">Codex CLI</option>
-                  <option value="antigravity">Antigravity CLI (agy)</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                模型
-                <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-                  <option value="">
-                    默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
-                  </option>
-                  {availableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label} ({m.id})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                推理
-                <select
-                  className="select"
-                  value={reasoningEffort}
-                  onChange={(e) => setReasoningEffort(e.target.value as "low" | "medium" | "high")}
-                >
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </label>
-              <label className="field-inline">
-                比例
-                <select
-                  className="select"
-                  value={aspectRatio}
-                  onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
-                >
-                  {aspectRatios.map((a) => (
-                    <option key={a.ratio} value={a.ratio}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-inline">
-                音色
-                <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
-                  {voices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          )}
+                  <SlidersHorizontal size={13} />
+                  参数设置
+                </button>
+              </div>
+            );
+          })()}
 
           <div className="pane-body">
             {!isNative && activeBackendInfo && activeBackendInfo.hint && (
@@ -1798,7 +1268,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                       : isEditing
                       ? "Ghost-Downloader-3 + 本地后期增强闭环"
                       : isDigitalHuman
-                      ? "MPFB2 写实精模 + VRoid .vrm 双轨 · 4K 虚拟制片影棚"
+                      ? "VRoid 虚拟主播 · 4K 虚拟制片影棚"
                       : "两阶段可控流程"}
                   </span>
                   <span>
@@ -1809,7 +1279,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                       : isEditing
                       ? "第一步在下方粘贴视频链接（默认由可插拔 Ghost-Downloader-3 多线程下载）或上传本地视频 → 算力节点自动执行原片体检、抽帧拼图与 mlx-whisper 语音识别，由 Codex (gpt-6.3-astra) 输出可审阅剪辑蓝图 → 审批后调用本地后期 MCP 执行精剪、画幅重构、调色、字幕、Before/After 视觉自检与高清封装。"
                       : isDigitalHuman
-                      ? "支持「写实 3D 人类 (MPFB2 精模 + Cycles Metal)」与「虚拟主播 (VRoid .vrm + 自定义上传)」双轨角色，搭配 4K AI 实景虚化摄影棚与 Poly Haven Studio HDRI、f/2.4 光学景深及精准中文音素口型同步。"
+                      ? "内置高精 VRoid .vrm 虚拟主播（支持在「参数设置」中上传自有 .vrm / .glb / .fbx 模型），搭配 4K AI 实景虚化摄影棚与 Poly Haven Studio HDRI、f/2.4 光学景深及精准中文音素口型手势同步。"
                       : "第一步先生成分镜与口语脚本（不限时长，按内容自然编排）→ 审阅满意后一键审批再合成语音并渲染成片。"}
                   </span>
                 </div>
@@ -1856,9 +1326,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                           : isEditing
                           ? `共 ${activeStoryboard!.scenes.length} 个剪辑片段 · 目标画幅 ${aspectRatio} · 调色 ${colorGradePreset} · 字幕 ${subtitleStyle}`
                           : isDigitalHuman
-                          ? `共 ${activeStoryboard!.scenes.length} 段台词 · 角色 ${avatarId} (${
-                              selectedAvatarExists ? "复用缓存资产" : "首次 GNM 构建"
-                            }) · 场景 ${dhSceneTemplate} · ${dhRenderEngine} · 约 ${totalNarrationChars} 字口播`
+                          ? `共 ${activeStoryboard!.scenes.length} 段台词 · 虚拟人 ${avatarId} · 场景 ${
+                              SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate
+                            } · ${dhRenderEngine} · 约 ${totalNarrationChars} 字口播`
                           : `共 ${activeStoryboard!.scenes.length} 幕 · 约 ${totalNarrationChars} 字旁白（成片时长将按真实语速自然生成）`}
                       </div>
                     </div>
@@ -2034,125 +1504,33 @@ export const StudioWorkspace: React.FC<Props> = ({
                 )}
               </div>
             )}
-            {isDigitalHuman && !detail && (
+            {isDigitalHuman && !detail && avatarType === "custom_upload" && !avatarUploadId && (
               <div
                 style={{
-                  padding: "10px 12px",
+                  padding: "8px 12px",
                   borderRadius: 10,
-                  border: "1px solid var(--border)",
-                  background: "var(--surface-2)",
+                  border: "1px dashed var(--accent-border)",
+                  background: "var(--accent-dim)",
                   display: "flex",
-                  flexDirection: "column",
+                  alignItems: "center",
+                  justifyContent: "space-between",
                   gap: 8,
+                  fontSize: 12,
                 }}
               >
-                {avatarType === "custom_upload" ? (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
-                    <label className="btn" style={{ padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>
-                      <Upload size={13} />
-                      {uploadingAvatar ? "上传模型中..." : "选择 .vrm / .glb / .fbx 模型"}
-                      <input
-                        type="file"
-                        accept=".vrm,.glb,.gltf,.fbx"
-                        style={{ display: "none" }}
-                        disabled={uploadingAvatar}
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) void handleUploadAvatarAsset(f);
-                        }}
-                      />
-                    </label>
-                    {avatarUploadId ? (
-                      <span className="badge badge-active">
-                        已上传 {avatarUploadFilename} · 角色 ID: {avatarId}
-                      </span>
-                    ) : (
-                      <span style={{ color: "var(--muted)" }}>
-                        支持 VRoid Studio 导出的 .vrm 或标准带骨骼 .glb/.fbx（≤150MB），导入后自动入库永久复用
-                      </span>
-                    )}
-                  </div>
-                ) : selectedAvatarExists && !createNewAvatar ? (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
-                    <span className="badge badge-active">
-                      {avatarType === "vrm_virtual" ? "VRoid 虚拟主播 · 已缓存" : "MPFB2 写实精模 · 已缓存"}
-                    </span>
-                    <strong>{avatarId}</strong>
-                    <span style={{ color: "var(--muted)" }}>
-                      直接加载高精 <code>character.blend</code> 跨影棚复用，配合 4K 实景虚化摄影棚与 HDRI 照明
-                    </span>
-                  </div>
-                ) : (
-                  <>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <span className="badge badge-accent">
-                        {avatarType === "vrm_virtual" ? "新建虚拟主播资产（自动入库复用）" : "新建 MPFB2 写实 3D 精模（真实 SSS 肤质 + 发片 + 西装）"}
-                      </span>
-                      <label className="field-inline" style={{ fontSize: 11.5 }}>
-                        角色 ID
-                        <input
-                          className="input"
-                          style={{ width: 130, fontSize: 12, padding: "4px 8px" }}
-                          value={avatarId}
-                          onChange={(e) => setAvatarId(e.target.value)}
-                          placeholder="mpfb_custom_01"
-                        />
-                      </label>
-                      <label className="field-inline" style={{ fontSize: 11.5 }}>
-                        性别
-                        <select
-                          className="select"
-                          style={{ fontSize: 11.5 }}
-                          value={avatarGender}
-                          onChange={(e) => setAvatarGender(e.target.value as "female" | "male" | "neutral")}
-                        >
-                          <option value="female">女性主播</option>
-                          <option value="male">男性主播</option>
-                          <option value="neutral">中性形象</option>
-                        </select>
-                      </label>
-                      <label className="field-inline" style={{ fontSize: 11.5 }}>
-                        穿搭预设
-                        <select
-                          className="select"
-                          style={{ fontSize: 11.5 }}
-                          value={avatarOutfit}
-                          onChange={(e) => setAvatarOutfit(e.target.value)}
-                        >
-                          <option value="formal_suit">正式商务西装</option>
-                          <option value="smart_casual">职场休闲西装</option>
-                          <option value="sweater">休闲简约套装</option>
-                        </select>
-                      </label>
-                    </div>
-                    <input
-                      className="input"
-                      style={{ fontSize: 12 }}
-                      placeholder="可选：定制发型/服装风格关键词（如：long blazer 长发西装、ponytail 马尾、short suit tie 商务领带短发）"
-                      value={avatarCreatePrompt}
-                      onChange={(e) => setAvatarCreatePrompt(e.target.value)}
-                    />
-                  </>
-                )}
-                {dhSceneTemplate === "custom" && (
-                  <input
-                    className="input"
-                    style={{ fontSize: 12 }}
-                    placeholder="描述自定义 3D 演播场景（如：高空落地窗城市夜景演播厅、木质书架与绿植、背后一块发光数据大屏）"
-                    value={dhScenePrompt}
-                    onChange={(e) => setDhScenePrompt(e.target.value)}
-                  />
-                )}
+                <span style={{ color: "var(--accent)", fontWeight: 500 }}>
+                  已选择自定义虚拟人模型，请先上传 .vrm / .glb / .fbx 文件
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: "4px 10px", fontSize: 11.5 }}
+                  onClick={() => setShowSettingsModal(true)}
+                >
+                  <Upload size={12} />
+                  去上传模型
+                </button>
               </div>
-            )}
-            {!isNative && (!isEditing || editAudioMode === "dub_replace" || editAudioMode === "voiceover_duck") && (
-              <input
-                className="input"
-                style={{ fontSize: 12 }}
-                placeholder="语音风格指令（可选），如：清晰自然、节奏明快且有重点强调的科技解说语气"
-                value={voiceInstruct}
-                onChange={(e) => setVoiceInstruct(e.target.value)}
-              />
             )}
             <textarea
               className="textarea"
@@ -3012,6 +2390,782 @@ export const StudioWorkspace: React.FC<Props> = ({
           </div>
         </section>
       </div>
+
+      {/* Parameter Settings Modal — replaces bulky inline toolbar across all 5 paradigms */}
+      {showSettingsModal && (
+        <div className="modal-backdrop" onClick={() => setShowSettingsModal(false)}>
+          <div className="modal-card modal-settings" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-settings-head">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <SlidersHorizontal size={16} color="var(--accent)" />
+                <strong style={{ fontSize: 15 }}>
+                  {formatParadigmShort(activeParadigm)} · 参数设置
+                </strong>
+              </div>
+              <button type="button" className="btn btn-ghost" onClick={() => setShowSettingsModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="modal-settings-body">
+              {isNative ? (
+                <div className="settings-grid">
+                  <label className="form-label">
+                    脚本模型 (Qoder)
+                    <select className="select" value={qoderModel} onChange={(e) => setQoderModel(e.target.value)}>
+                      {qoderAvailableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    生成通道
+                    <select
+                      className="select"
+                      value={videoProvider}
+                      onChange={(e) => setVideoProvider(e.target.value as "qoder_agent" | "direct_api")}
+                    >
+                      <option value="qoder_agent">Qoder Agent (Token Plan)</option>
+                      <option value="direct_api">
+                        API Key 直连{directApiConfigured ? " · 已配置" : " · 未配 Key"}
+                      </option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    视频模型
+                    <select
+                      className="select"
+                      value={videoModel}
+                      onChange={(e) =>
+                        setVideoModel(e.target.value as "happywan" | "happywan_prime" | "wan" | "wan_prime")
+                      }
+                    >
+                      {videoModelsList.map((vm) => (
+                        <option key={vm.id} value={vm.id}>
+                          {vm.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    清晰度
+                    <select
+                      className="select"
+                      value={videoResolution}
+                      onChange={(e) => setVideoResolution(e.target.value as "720P" | "1080P")}
+                    >
+                      <option value="720P">720P (推荐)</option>
+                      <option value="1080P">1080P 高清</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    画幅比例
+                    <select
+                      className="select"
+                      value={aspectRatio}
+                      onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                    >
+                      {aspectRatios.map((a) => (
+                        <option key={a.ratio} value={a.ratio}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    音频模式
+                    <select
+                      className="select"
+                      value={nativeAudioMode}
+                      onChange={(e) =>
+                        setNativeAudioMode(e.target.value as "native_audio" | "tts_voiceover" | "silent")
+                      }
+                    >
+                      <option value="native_audio">原生音画同步</option>
+                      <option value="tts_voiceover">叠加本地 Qwen3-TTS 配音</option>
+                      <option value="silent">无声画面</option>
+                    </select>
+                  </label>
+                  {nativeAudioMode === "tts_voiceover" && (
+                    <label className="form-label settings-full">
+                      配语音色
+                      <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                        {voices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              ) : isOrchestration ? (
+                <div className="settings-grid">
+                  <label className="form-label">
+                    导演 CLI
+                    <select
+                      className="select"
+                      value={cliBackend}
+                      onChange={(e) => {
+                        setCliBackend(e.target.value);
+                        setModel("");
+                      }}
+                    >
+                      {(orchestratorClis.length > 0
+                        ? orchestratorClis
+                        : [
+                            { id: "codex", label: "Codex CLI" },
+                            { id: "antigravity", label: "Antigravity CLI (agy)" },
+                            { id: "qoder", label: "Qoder CN CLI" },
+                          ]
+                      ).map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    导演模型
+                    <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                      <option value="">
+                        默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
+                      </option>
+                      {availableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} ({m.id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    3D 视觉风格
+                    <select
+                      className="select"
+                      value={blenderStyle}
+                      onChange={(e) =>
+                        setBlenderStyle(
+                          e.target.value as "stylized_3d" | "mecha_scifi" | "product_arch" | "lowpoly_explainer"
+                        )
+                      }
+                    >
+                      <option value="stylized_3d">风格化 3D 动画</option>
+                      <option value="mecha_scifi">科幻机甲 / 工业</option>
+                      <option value="product_arch">产品展示 / 微缩建筑</option>
+                      <option value="lowpoly_explainer">低多边形 3D 科普</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    概念参考图通道
+                    <select
+                      className="select"
+                      value={conceptImageSource}
+                      onChange={(e) =>
+                        setConceptImageSource(e.target.value as "auto" | "codex_native" | "token_plan" | "skip")
+                      }
+                    >
+                      <option value="auto">自动（Codex 原生生图优先）</option>
+                      <option value="codex_native">Codex 原生生图</option>
+                      <option value="token_plan">百炼 Token Plan ({imageModel})</option>
+                      <option value="skip">跳过（直接 3D 建模）</option>
+                    </select>
+                  </label>
+                  {conceptImageSource === "token_plan" && (
+                    <label className="form-label settings-full">
+                      概念生图模型
+                      <select
+                        className="select"
+                        value={imageModel}
+                        onChange={(e) => setImageModel(e.target.value as "qwen-image-3.0-pro" | "wan2.7-image-pro")}
+                      >
+                        <option value="qwen-image-3.0-pro">Qwen-Image 3.0 Pro</option>
+                        <option value="wan2.7-image-pro">Wan 2.7 Image Pro</option>
+                      </select>
+                    </label>
+                  )}
+                  <label className="form-label">
+                    渲染引擎
+                    <select
+                      className="select"
+                      value={blenderRenderEngine}
+                      onChange={(e) => setBlenderRenderEngine(e.target.value as "CYCLES" | "EEVEE")}
+                    >
+                      <option value="CYCLES">Cycles Metal GPU (电影光影)</option>
+                      <option value="EEVEE">EEVEE Metal (实时极速)</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    渲染画质
+                    <select
+                      className="select"
+                      value={blenderQuality}
+                      onChange={(e) => setBlenderQuality(e.target.value as "preview" | "standard" | "cinema")}
+                    >
+                      <option value="preview">快速预览 (720p · 20spp)</option>
+                      <option value="standard">标准成片 (720p · 36spp)</option>
+                      <option value="cinema">电影精渲 (1080p · 72spp)</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    画幅比例
+                    <select
+                      className="select"
+                      value={aspectRatio}
+                      onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                    >
+                      {aspectRatios.map((a) => (
+                        <option key={a.ratio} value={a.ratio}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    帧率
+                    <select
+                      className="select"
+                      value={blenderFps}
+                      onChange={(e) => setBlenderFps(Number(e.target.value))}
+                    >
+                      <option value={24}>24 fps (电影感)</option>
+                      <option value={30}>30 fps (流畅)</option>
+                    </select>
+                  </label>
+                  <label className="form-label settings-full">
+                    旁白音色
+                    <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label settings-full">
+                    语音风格指令（可选）
+                    <input
+                      className="input"
+                      placeholder="例如：清晰自然、节奏明快且有重点强调的科技解说语气"
+                      value={voiceInstruct}
+                      onChange={(e) => setVoiceInstruct(e.target.value)}
+                    />
+                  </label>
+                  <div className="settings-toggles">
+                    <label className="field-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={enableSubtitles}
+                        onChange={(e) => setEnableSubtitles(e.target.checked)}
+                      />
+                      烧录中文字幕
+                    </label>
+                  </div>
+                </div>
+              ) : isEditing ? (
+                <div className="settings-grid">
+                  <label className="form-label">
+                    导演 CLI
+                    <select
+                      className="select"
+                      value={cliBackend}
+                      onChange={(e) => {
+                        setCliBackend(e.target.value);
+                        setModel("");
+                      }}
+                    >
+                      {(orchestratorClis.length > 0
+                        ? orchestratorClis
+                        : [
+                            { id: "codex", label: "Codex CLI" },
+                            { id: "antigravity", label: "Antigravity CLI (agy)" },
+                            { id: "qoder", label: "Qoder CN CLI" },
+                          ]
+                      ).map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    导演模型
+                    <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                      <option value="">
+                        默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
+                      </option>
+                      {availableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} ({m.id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    增强预设
+                    <select
+                      className="select"
+                      value={editGoalPreset}
+                      onChange={(e) =>
+                        setEditGoalPreset(
+                          e.target.value as
+                            | "auto_enhance"
+                            | "social_reframe"
+                            | "highlight_cut"
+                            | "dub_and_subtitle"
+                            | "clean_watermark"
+                        )
+                      }
+                    >
+                      <option value="auto_enhance">全面画质与音画精修</option>
+                      <option value="social_reframe">横屏转竖屏社媒二创</option>
+                      <option value="highlight_cut">高能精剪去冗余</option>
+                      <option value="dub_and_subtitle">AI 重配解说 + 字幕</option>
+                      <option value="clean_watermark">去水印与洁净修复</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    输出比例
+                    <select
+                      className="select"
+                      value={aspectRatio}
+                      onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                    >
+                      {aspectRatios.map((a) => (
+                        <option key={a.ratio} value={a.ratio}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    调色风格
+                    <select
+                      className="select"
+                      value={colorGradePreset}
+                      onChange={(e) =>
+                        setColorGradePreset(
+                          e.target.value as "natural_clean" | "warm_cinema" | "cool_tech" | "vivid_commercial" | "none"
+                        )
+                      }
+                    >
+                      <option value="natural_clean">清透自然增强</option>
+                      <option value="warm_cinema">暖调电影质感</option>
+                      <option value="cool_tech">冷调科技高反差</option>
+                      <option value="vivid_commercial">鲜明商业广告</option>
+                      <option value="none">保持原片色彩</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    音频处理
+                    <select
+                      className="select"
+                      value={editAudioMode}
+                      onChange={(e) =>
+                        setEditAudioMode(
+                          e.target.value as "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck"
+                        )
+                      }
+                    >
+                      <option value="enhance_original">原声人声增强 (-16 LUFS)</option>
+                      <option value="keep_original">保留原声不做处理</option>
+                      <option value="voiceover_duck">压低原声 + Qwen3-TTS 解说</option>
+                      <option value="dub_replace">Qwen3-TTS 替换全片配音</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    字幕样式
+                    <select
+                      className="select"
+                      value={subtitleStyle}
+                      onChange={(e) =>
+                        setSubtitleStyle(e.target.value as "clean_zh" | "viral_bold" | "bilingual" | "none")
+                      }
+                    >
+                      <option value="clean_zh">清爽中文安全区</option>
+                      <option value="viral_bold">短视频醒目大字</option>
+                      <option value="bilingual">中英双语字幕</option>
+                      <option value="none">不烧录字幕</option>
+                    </select>
+                  </label>
+                  {(editAudioMode === "dub_replace" || editAudioMode === "voiceover_duck") && (
+                    <label className="form-label">
+                      解说音色
+                      <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                        {voices.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {(editAudioMode === "dub_replace" || editAudioMode === "voiceover_duck") && (
+                    <label className="form-label settings-full">
+                      语音风格指令（可选）
+                      <input
+                        className="input"
+                        placeholder="例如：清晰自然、节奏明快的科技解说语气"
+                        value={voiceInstruct}
+                        onChange={(e) => setVoiceInstruct(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <div className="settings-toggles">
+                    <label className="field-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={enableDenoise}
+                        onChange={(e) => setEnableDenoise(e.target.checked)}
+                      />
+                      画面降噪
+                    </label>
+                    <label className="field-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={enableStabilize}
+                        onChange={(e) => setEnableStabilize(e.target.checked)}
+                      />
+                      画面防抖
+                    </label>
+                    <label className="field-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={autoRemoveSilence}
+                        onChange={(e) => setAutoRemoveSilence(e.target.checked)}
+                      />
+                      自动去静音
+                    </label>
+                  </div>
+                </div>
+              ) : isDigitalHuman ? (
+                <div className="settings-grid">
+                  <label className="form-label">
+                    导演 CLI
+                    <select
+                      className="select"
+                      value={cliBackend}
+                      onChange={(e) => {
+                        setCliBackend(e.target.value);
+                        setModel("");
+                      }}
+                    >
+                      {(orchestratorClis.length > 0
+                        ? orchestratorClis
+                        : [
+                            { id: "codex", label: "Codex CLI" },
+                            { id: "antigravity", label: "Antigravity CLI (agy)" },
+                            { id: "qoder", label: "Qoder CN CLI" },
+                          ]
+                      ).map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    导演模型
+                    <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                      <option value="">
+                        默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
+                      </option>
+                      {availableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} ({m.id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    虚拟人来源
+                    <select
+                      className="select"
+                      value={avatarType === "custom_upload" ? "custom_upload" : "vrm_virtual"}
+                      onChange={(e) => {
+                        const nextType = e.target.value as "vrm_virtual" | "custom_upload";
+                        setAvatarType(nextType);
+                        if (nextType === "vrm_virtual") {
+                          const firstVrm = nodeAvatars.find((a) => a.avatar_type === "vrm_virtual" || a.id.startsWith("vroid_"));
+                          setAvatarId(firstVrm ? firstVrm.id : "vroid_sakura");
+                          if (firstVrm?.default_voice) setVoice(firstVrm.default_voice);
+                        }
+                      }}
+                    >
+                      <option value="vrm_virtual">预置虚拟主播 (VRoid .vrm)</option>
+                      <option value="custom_upload">上传自定义 .vrm / .glb / .fbx</option>
+                    </select>
+                  </label>
+                  {avatarType === "custom_upload" ? (
+                    <div className="form-label">
+                      自定义模型文件
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <label className="btn" style={{ padding: "7px 12px", fontSize: 12.5, cursor: "pointer" }}>
+                          <Upload size={13} />
+                          {uploadingAvatar ? "上传中..." : avatarUploadId ? "重新上传模型" : "选择 .vrm / .glb / .fbx"}
+                          <input
+                            type="file"
+                            accept=".vrm,.glb,.gltf,.fbx"
+                            style={{ display: "none" }}
+                            disabled={uploadingAvatar}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleUploadAvatarAsset(f);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {avatarUploadId && (
+                          <span className="badge badge-active" style={{ maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }}>
+                            {avatarUploadFilename || avatarId}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="form-label">
+                      虚拟主播角色
+                      <select
+                        className="select"
+                        value={avatarId}
+                        onChange={(e) => {
+                          setAvatarId(e.target.value);
+                          const found = nodeAvatars.find((a) => a.id === e.target.value);
+                          if (found) {
+                            setAvatarGender(found.gender);
+                            setAvatarOutfit(found.outfit);
+                            if (found.default_voice) setVoice(found.default_voice);
+                          }
+                        }}
+                      >
+                        {nodeAvatars
+                          .filter((av) => av.avatar_type === "vrm_virtual" || av.avatar_type === "custom_upload" || av.id.startsWith("vroid_"))
+                          .map((av) => (
+                            <option key={av.id} value={av.id}>
+                              {av.name} ({av.id})
+                            </option>
+                          ))}
+                        {!nodeAvatars.some((a) => a.id === "vroid_sakura") && (
+                          <option value="vroid_sakura">星野樱 (vroid_sakura)</option>
+                        )}
+                      </select>
+                    </label>
+                  )}
+                  <label className="form-label">
+                    演播影棚 (4K 实景虚化)
+                    <select
+                      className="select"
+                      value={dhSceneTemplate}
+                      onChange={(e) =>
+                        setDhSceneTemplate(
+                          e.target.value as "tech_studio" | "warm_office" | "minimal_stage" | "custom"
+                        )
+                      }
+                    >
+                      <option value="tech_studio">旗舰科技演播室 (4K 虚化)</option>
+                      <option value="warm_office">温暖书房影棚 (4K 虚化)</option>
+                      <option value="minimal_stage">极简发布会舞台 (4K 虚化)</option>
+                      <option value="custom">AI 定制实景摄影棚</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    景别运镜
+                    <select
+                      className="select"
+                      value={dhFraming}
+                      onChange={(e) =>
+                        setDhFraming(e.target.value as "half_body" | "close_up" | "dynamic_multicam")
+                      }
+                    >
+                      <option value="half_body">半身主播中景</option>
+                      <option value="close_up">人物口型特写</option>
+                      <option value="dynamic_multicam">双机位动态切换</option>
+                    </select>
+                  </label>
+                  {dhSceneTemplate === "custom" && (
+                    <label className="form-label settings-full">
+                      自定义 4K 演播影棚描述
+                      <input
+                        className="input"
+                        placeholder="如：高空落地窗城市夜景演播厅、胡桃木书架与绿植、柔和暖调光影"
+                        value={dhScenePrompt}
+                        onChange={(e) => setDhScenePrompt(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <label className="form-label">
+                    渲染引擎
+                    <select
+                      className="select"
+                      value={dhRenderEngine}
+                      onChange={(e) => setDhRenderEngine(e.target.value as "CYCLES" | "EEVEE")}
+                    >
+                      <option value="EEVEE">EEVEE Metal (实时极速推荐)</option>
+                      <option value="CYCLES">Cycles Metal GPU (电影光影)</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    画质档位
+                    <select
+                      className="select"
+                      value={dhQuality}
+                      onChange={(e) => setDhQuality(e.target.value as "preview" | "standard" | "cinema")}
+                    >
+                      <option value="preview">快速预览 (720p)</option>
+                      <option value="standard">标准成片 (720p 精渲)</option>
+                      <option value="cinema">1080p 精渲</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    画幅比例
+                    <select
+                      className="select"
+                      value={aspectRatio}
+                      onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                    >
+                      {aspectRatios.map((a) => (
+                        <option key={a.ratio} value={a.ratio}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    帧率
+                    <select
+                      className="select"
+                      value={dhFps}
+                      onChange={(e) => setDhFps(Number(e.target.value))}
+                    >
+                      <option value={24}>24 fps (推荐)</option>
+                      <option value={30}>30 fps (流畅)</option>
+                    </select>
+                  </label>
+                  <label className="form-label settings-full">
+                    口播音色
+                    <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label settings-full">
+                    语音风格指令（可选）
+                    <input
+                      className="input"
+                      placeholder="例如：温暖亲和、节奏自然且富有感染力的主播口播语气"
+                      value={voiceInstruct}
+                      onChange={(e) => setVoiceInstruct(e.target.value)}
+                    />
+                  </label>
+                  <div className="settings-toggles">
+                    <label className="field-inline" style={{ cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={enableSubtitles}
+                        onChange={(e) => setEnableSubtitles(e.target.checked)}
+                      />
+                      烧录中文字幕
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <div className="settings-grid">
+                  <label className="form-label">
+                    代码引擎 CLI
+                    <select
+                      className="select"
+                      value={cliBackend === "antigravity" ? "antigravity" : "codex"}
+                      onChange={(e) => {
+                        setCliBackend(e.target.value);
+                        setModel("");
+                      }}
+                    >
+                      <option value="codex">Codex CLI</option>
+                      <option value="antigravity">Antigravity CLI (agy)</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    模型
+                    <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                      <option value="">
+                        默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}
+                      </option>
+                      {availableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} ({m.id})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    推理强度
+                    <select
+                      className="select"
+                      value={reasoningEffort}
+                      onChange={(e) => setReasoningEffort(e.target.value as "low" | "medium" | "high")}
+                    >
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    画幅比例
+                    <select
+                      className="select"
+                      value={aspectRatio}
+                      onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "3:4")}
+                    >
+                      {aspectRatios.map((a) => (
+                        <option key={a.ratio} value={a.ratio}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label settings-full">
+                    旁白音色
+                    <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                      {voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-label settings-full">
+                    语音风格指令（可选）
+                    <input
+                      className="input"
+                      placeholder="例如：清晰自然、节奏明快且有重点强调的科技解说语气"
+                      value={voiceInstruct}
+                      onChange={(e) => setVoiceInstruct(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="modal-settings-foot">
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                参数实时生效，将应用于当前新建或下次生成任务
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setShowSettingsModal(false)}
+              >
+                <Check size={14} />
+                完成设置
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Publish to Showcase Modal */}
       {showPublishModal && detail && (

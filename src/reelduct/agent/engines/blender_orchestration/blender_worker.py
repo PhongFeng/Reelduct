@@ -110,10 +110,6 @@ class BlenderWorkerServer:
                 if dhk is None:
                     raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
                 return {"ok": True, "result": dhk.build_gnm_avatar_in_blender(**params)}
-            if method == "dh_create_mpfb_avatar":
-                if dh_av is None:
-                    raise RuntimeError("avatar_builders unavailable inside Blender worker")
-                return {"ok": True, "result": dh_av.build_mpfb_realistic_avatar(**params)}
             if method == "dh_import_avatar":
                 if dh_av is None:
                     raise RuntimeError("avatar_builders unavailable inside Blender worker")
@@ -511,7 +507,7 @@ def main() -> int:
     if args.load_blend and Path(args.load_blend).is_file():
         bpy.ops.wm.open_mainfile(filepath=str(Path(args.load_blend).resolve()))
     elif args.clean_scene:
-        # Remove default startup objects while preserving BLENDER_USER_RESOURCES extensions (VRM, MPFB2)
+        # Remove default startup objects while preserving BLENDER_USER_RESOURCES extensions (VRM)
         for o in list(bpy.data.objects):
             bpy.data.objects.remove(o, do_unlink=True)
         for c in list(bpy.data.collections):

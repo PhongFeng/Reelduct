@@ -135,34 +135,35 @@ def test_digital_human_paradigm_and_options_roundtrip() -> None:
     opts = GenerationOptions(
         aspect_ratio="16:9",
         fps=24,
-        avatar_type="mpfb_realistic",
-        avatar_id="mpfb_linyu",
+        avatar_type="vrm_virtual",
+        avatar_id="vroid_sakura",
         avatar_gender="female",
-        avatar_outfit="formal_suit",
-        dh_scene_template="warm_office",
+        avatar_outfit="smart_casual",
+        dh_scene_template="tech_studio",
         dh_backdrop_mode="ai_virtual_studio",
         dh_framing="half_body",
-        dh_render_engine="CYCLES",
+        dh_render_engine="EEVEE",
         dh_quality="standard",
         dh_speech_speed=1.05,
     )
+    # Legacy mpfb_realistic values coerce cleanly to vrm_virtual for historical DB rows
+    coerced = GenerationOptions(avatar_type="mpfb_realistic")  # type: ignore[arg-type]
+    assert coerced.avatar_type == "vrm_virtual"
+
     caps = NodeCapabilities(
         gnm_ready=True,
         gnm_models=["gnm_body.npz", "gnm_head.npz", "gnm_openxr_head.npz"],
-        mpfb_ready=True,
         vrm_addon_ready=True,
         virtual_studio_backdrops=["minimal_stage", "tech_studio", "warm_office"],
         digital_human_mcp_ready=True,
         avatars=[
-            DigitalHumanAvatarInfo(id="mpfb_linyu", name="林语", gender="female", avatar_type="mpfb_realistic", rig_profile="mpfb2"),
             DigitalHumanAvatarInfo(id="vroid_sakura", name="星野樱", gender="female", avatar_type="vrm_virtual", rig_profile="vrm"),
+            DigitalHumanAvatarInfo(id="vroid_ren", name="晴川莲", gender="male", avatar_type="vrm_virtual", rig_profile="vrm"),
         ],
     )
-    assert caps.gnm_ready is True
-    assert caps.mpfb_ready is True
     assert caps.vrm_addon_ready is True
     assert len(caps.avatars) == 2
-    assert caps.avatars[0].avatar_type == "mpfb_realistic"
+    assert caps.avatars[0].avatar_type == "vrm_virtual"
     assert caps.avatars[1].avatar_type == "vrm_virtual"
 
     dispatch = RunDispatchMessage(
@@ -176,10 +177,10 @@ def test_digital_human_paradigm_and_options_roundtrip() -> None:
     )
     decoded = RunDispatchMessage.model_validate_json(dispatch.model_dump_json())
     assert decoded.paradigm == "digital_human"
-    assert decoded.options.avatar_type == "mpfb_realistic"
-    assert decoded.options.avatar_id == "mpfb_linyu"
-    assert decoded.options.dh_scene_template == "warm_office"
-    assert decoded.options.dh_render_engine == "CYCLES"
+    assert decoded.options.avatar_type == "vrm_virtual"
+    assert decoded.options.avatar_id == "vroid_sakura"
+    assert decoded.options.dh_scene_template == "tech_studio"
+    assert decoded.options.dh_render_engine == "EEVEE"
 
 
 def test_gnm_loader_synthetic_and_real_v4(tmp_path: Path) -> None:
@@ -518,7 +519,6 @@ async def test_digital_human_mcp_stdio_handshake_and_tools(tmp_path: Path) -> No
                 expected_tools = {
                     "dh_get_workspace_state",
                     "dh_list_avatars",
-                    "dh_create_mpfb_avatar",
                     "dh_import_avatar_asset",
                     "dh_setup_virtual_studio",
                     "dh_gnm_create_base_avatar",
@@ -534,6 +534,7 @@ async def test_digital_human_mcp_stdio_handshake_and_tools(tmp_path: Path) -> No
                     "dh_render_and_compose",
                 }
                 assert expected_tools.issubset(names), f"Missing MCP tools: {expected_tools - names}"
+                assert "dh_create_mpfb_avatar" not in names
 
                 st_res = await session.call_tool("dh_get_workspace_state", {})
                 st = json.loads(st_res.content[0].text)  # type: ignore[union-attr]
@@ -734,47 +735,8 @@ async def test_blender53_real_gnm_avatar_build_bake_save_reuse_smoke(tmp_path: P
         assert reused["armature_name"] == built["armature_name"]
         assert reused["body_mesh_name"] == built["body_mesh_name"]
 
-        # 6. Digital Human v2.0 dual-track smoke test (MPFB2 realistic + VRoid .vrm + 2.5D Virtual Production Studio)
+        # 6. Digital Human virtual avatar smoke test (VRoid .vrm + 2.5D Virtual Production Studio)
         ext_root = cfg.blender_user_dir / "extensions" / "user_default"
-        if (ext_root / "mpfb").is_dir():
-            await rpc.call("exec_python", {"code": "rk.clear_scene()", "label": "clear_for_mpfb"}, timeout=30.0)
-            mpfb = await rpc.call(
-                "dh_create_mpfb_avatar",
-                {"avatar_id": "smoke_mpfb", "gender": "female", "outfit": "formal_suit", "ethnicity": "asian"},
-                timeout=120.0,
-            )
-            assert mpfb["rig_profile"] == "mpfb2"
-            assert mpfb["bones"] >= 150
-            bg_p = cfg.scenes_dir / "warm_office" / "backdrop.png"
-            st = await rpc.call(
-                "dh_setup_virtual_studio",
-                {
-                    "template": "warm_office",
-                    "backdrop_image_path": str(bg_p) if bg_p.is_file() else "",
-                    "hdri_dir": str(cfg.hdri_cache_dir),
-                    "avatar_head_z": mpfb["landmarks"]["head"][2] + 0.05,
-                    "render_engine": "CYCLES",
-                    "width": 512,
-                    "height": 288,
-                    "fps": 24,
-                    "samples": 8,
-                    "stylized_vrm": False,
-                },
-                timeout=60.0,
-            )
-            assert st["camera"] == "DH_Cam_Main"
-            baked_m = await rpc.call(
-                "dh_bake_timeline",
-                {
-                    "armature_name": mpfb["armature_name"],
-                    "body_mesh_name": mpfb["body_mesh_name"],
-                    "timeline_json_path": str(tl_path),
-                },
-                timeout=60.0,
-            )
-            assert baked_m["rig_profile"] == "mpfb2"
-            assert baked_m["viseme_keys_baked"] >= 10
-
         vrm_sample = cfg.vrm_cache_dir / "AvatarSample_A.vrm"
         if (ext_root / "vrm").is_dir() and vrm_sample.is_file():
             await rpc.call("exec_python", {"code": "rk.clear_scene()", "label": "clear_for_vrm"}, timeout=30.0)
@@ -785,6 +747,24 @@ async def test_blender53_real_gnm_avatar_build_bake_save_reuse_smoke(tmp_path: P
             )
             assert vrm["rig_profile"] == "vrm"
             assert vrm["bones_mapped"] >= 40
+            bg_p = cfg.scenes_dir / "tech_studio" / "backdrop.png"
+            st = await rpc.call(
+                "dh_setup_virtual_studio",
+                {
+                    "template": "tech_studio",
+                    "backdrop_image_path": str(bg_p) if bg_p.is_file() else "",
+                    "hdri_dir": str(cfg.hdri_cache_dir),
+                    "avatar_head_z": vrm["landmarks"]["head"][2] + 0.05,
+                    "render_engine": "EEVEE",
+                    "width": 512,
+                    "height": 288,
+                    "fps": 24,
+                    "samples": 8,
+                    "stylized_vrm": True,
+                },
+                timeout=60.0,
+            )
+            assert st["camera"] == "DH_Cam_Main"
             baked_v = await rpc.call(
                 "dh_bake_timeline",
                 {

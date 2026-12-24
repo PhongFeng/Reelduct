@@ -52,18 +52,16 @@ export const ParadigmBar: React.FC<Props> = ({
         {auth.authenticated && (
           <nav className="paradigm-strip paradigm-strip-desktop" aria-label="视频制作范式">
             {paradigms.map((p) => {
-              const isEngineActive = p.status === "active";
               const isSelected = selectedParadigm === p.code;
               return (
                 <button
                   key={p.code}
-                  className={`paradigm-pill ${isEngineActive ? "active-engine" : ""} ${
-                    isSelected ? "selected" : ""
-                  }`}
+                  type="button"
+                  aria-current={isSelected ? "page" : undefined}
+                  className={`paradigm-pill ${isSelected ? "selected" : ""}`}
                   onClick={() => onSelectParadigm(p.code)}
                   title={`${p.name} — ${p.llm_role} (${p.layer})`}
                 >
-                  <span className={`dot ${isEngineActive ? "dot-green" : "dot-muted"}`} />
                   <span>{p.name}</span>
                 </button>
               );
@@ -120,17 +118,15 @@ export const ParadigmBar: React.FC<Props> = ({
       {auth.authenticated && (
         <nav className="paradigm-strip paradigm-strip-mobile" aria-label="视频制作范式">
           {paradigms.map((p) => {
-            const isEngineActive = p.status === "active";
             const isSelected = selectedParadigm === p.code;
             return (
               <button
                 key={p.code}
-                className={`paradigm-pill ${isEngineActive ? "active-engine" : ""} ${
-                  isSelected ? "selected" : ""
-                }`}
+                type="button"
+                aria-current={isSelected ? "page" : undefined}
+                className={`paradigm-pill ${isSelected ? "selected" : ""}`}
                 onClick={() => onSelectParadigm(p.code)}
               >
-                <span className={`dot ${isEngineActive ? "dot-green" : "dot-muted"}`} />
                 <span>{p.name}</span>
               </button>
             );

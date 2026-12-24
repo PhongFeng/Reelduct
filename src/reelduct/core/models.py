@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 AspectRatio = Literal["16:9", "9:16", "3:4"]
@@ -25,7 +25,7 @@ SubtitleStyle = Literal["none", "clean_zh", "viral_bold", "bilingual"]
 DigitalHumanSceneTemplate = Literal["tech_studio", "warm_office", "minimal_stage", "custom"]
 DigitalHumanFraming = Literal["half_body", "close_up", "dynamic_multicam"]
 DigitalHumanGender = Literal["female", "male", "neutral"]
-AvatarType = Literal["mpfb_realistic", "vrm_virtual", "custom_upload", "gnm_legacy"]
+AvatarType = Literal["vrm_virtual", "custom_upload", "gnm_legacy"]
 DigitalHumanBackdropMode = Literal["ai_virtual_studio", "full_3d"]
 RunMode = Literal["script", "render"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
@@ -200,14 +200,22 @@ class DigitalHumanAvatarInfo(BaseModel):
     id: str
     name: str
     gender: DigitalHumanGender = "female"
-    avatar_type: AvatarType = "mpfb_realistic"
-    rig_profile: str = "mpfb2"
+    avatar_type: AvatarType = "vrm_virtual"
+    rig_profile: str = "vrm"
     style_summary: str = ""
-    default_voice: str = "Vivian"
+    default_voice: str = "Serena"
     outfit: str = "smart_casual"
     gnm_backed: bool = False
     has_preview: bool = False
     created_at: str = ""
+
+    @field_validator("avatar_type", mode="before")
+    @classmethod
+    def _coerce_legacy_avatar_type(cls, v: Any) -> str:
+        s = str(v or "").strip()
+        if s in ("vrm_virtual", "custom_upload", "gnm_legacy"):
+            return s
+        return "vrm_virtual"
 
 
 class GenerationOptions(BaseModel):
@@ -246,9 +254,9 @@ class GenerationOptions(BaseModel):
     auto_remove_silence: bool = False
     edit_audio_mode: EditAudioMode = "enhance_original"
     subtitle_style: SubtitleStyle = "clean_zh"
-    # Digital human & avatar driven generation options
-    avatar_type: AvatarType = "mpfb_realistic"
-    avatar_id: str = "mpfb_linyu"
+    # Digital human & virtual avatar driven generation options
+    avatar_type: AvatarType = "vrm_virtual"
+    avatar_id: str = "vroid_sakura"
     avatar_upload_id: str = ""
     avatar_upload_filename: str = ""
     avatar_create_prompt: str = ""
@@ -258,9 +266,17 @@ class GenerationOptions(BaseModel):
     dh_backdrop_mode: DigitalHumanBackdropMode = "ai_virtual_studio"
     dh_scene_prompt: str = ""
     dh_framing: DigitalHumanFraming = "half_body"
-    dh_render_engine: BlenderRenderEngine = "CYCLES"
+    dh_render_engine: BlenderRenderEngine = "EEVEE"
     dh_quality: BlenderQuality = "standard"
     dh_speech_speed: float = 1.0
+
+    @field_validator("avatar_type", mode="before")
+    @classmethod
+    def _coerce_legacy_opts_avatar_type(cls, v: Any) -> str:
+        s = str(v or "").strip()
+        if s in ("vrm_virtual", "custom_upload", "gnm_legacy"):
+            return s
+        return "vrm_virtual"
 
 
 class NodeCapabilities(BaseModel):
@@ -296,7 +312,6 @@ class NodeCapabilities(BaseModel):
     downloader_plugins: list[DownloaderPluginInfo] = Field(default_factory=list)
     gnm_ready: bool = False
     gnm_models: list[str] = Field(default_factory=list)
-    mpfb_ready: bool = False
     vrm_addon_ready: bool = False
     virtual_studio_backdrops: list[str] = Field(default_factory=list)
     digital_human_mcp_ready: bool = False

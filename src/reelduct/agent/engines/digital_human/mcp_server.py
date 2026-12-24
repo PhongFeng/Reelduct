@@ -206,7 +206,7 @@ def create_digital_human_mcp_server(
             "aspect_ratio": "16:9",
             "voice": "Vivian",
             "language": "Chinese",
-            "avatar_id": "presenter_001",
+            "avatar_id": "vroid_sakura",
             "dh_framing": "half_body",
             "dh_render_engine": "EEVEE",
             "render_samples": 24,
@@ -239,40 +239,8 @@ def create_digital_human_mcp_server(
 
     @mcp.tool()
     async def dh_list_avatars() -> str:
-        """List all reusable GNM + Blender digital human avatar assets stored in `~/Reelduct/avatars/`."""
+        """List all reusable VRoid / virtual digital human avatar assets stored in `~/Reelduct/avatars/`."""
         return json.dumps([a.model_dump() for a in store.list_avatars()], ensure_ascii=False, indent=2)
-
-    @mcp.tool()
-    async def dh_create_mpfb_avatar(
-        avatar_id: str = "mpfb_linyu",
-        gender: str = "female",
-        outfit: str = "formal_suit",
-        ethnicity: str = "asian",
-        age: float = 0.52,
-        style_hint: str = "",
-    ) -> str:
-        """Build a photorealistic MPFB2 3D human presenter (ENHANCED_SSS skin, high-poly eyes/lashes/brows/teeth, Hair Cards, fitted tailored CC0 suit, 163-bone rig) in Blender 5.3."""
-        aid = sanitize_asset_id(avatar_id, default="mpfb_linyu")
-        _emit_event(
-            "avatar",
-            "avatar",
-            f"构建 MPFB2 写实 3D 精模角色 · {aid}",
-            f"gender={gender} · outfit={outfit} · SSS 真实肤质 + 发片 + 合体西装 + 163 骨骼",
-            0.22,
-        )
-        res = await rpc.call(
-            "dh_create_mpfb_avatar",
-            {
-                "avatar_id": aid,
-                "gender": gender,
-                "outfit": outfit,
-                "ethnicity": ethnicity,
-                "age": float(age),
-                "style_hint": style_hint,
-            },
-            timeout=150.0,
-        )
-        return json.dumps(res, ensure_ascii=False, indent=2)
 
     @mcp.tool()
     async def dh_import_avatar_asset(
@@ -317,7 +285,7 @@ def create_digital_human_mcp_server(
         avatar_x: float = 0.0,
         render_engine: str = "",
         include_desk: bool = False,
-        stylized_vrm: bool = False,
+        stylized_vrm: bool = True,
     ) -> str:
         """Assemble a broadcast-grade 2.5D Virtual Production Studio (4K AI studio blurred backdrop cyclorama + Poly Haven Studio HDRI + 3-point eye-catchlight softboxes + 52mm f/2.4 DoF cinema camera)."""
         cfg = _load_cfg()
@@ -325,7 +293,7 @@ def create_digital_human_mcp_server(
         height = int(cfg.get("height") or 720)
         fps = int(cfg.get("fps") or 24)
         samples = int(cfg.get("render_samples") or 24)
-        eng = render_engine.strip().upper() or str(cfg.get("dh_render_engine") or ("EEVEE" if stylized_vrm else "CYCLES")).upper()
+        eng = render_engine.strip().upper() or str(cfg.get("dh_render_engine") or "EEVEE").upper()
 
         bg_path: Path | None = Path(backdrop_image_path).expanduser() if backdrop_image_path.strip() else None
         if bg_path and not bg_path.is_file():
@@ -418,13 +386,13 @@ def create_digital_human_mcp_server(
         name: str,
         style_summary: str = "",
         outfit: str = "smart_casual",
-        default_voice: str = "Vivian",
+        default_voice: str = "Serena",
         gender: str = "female",
-        avatar_type: str = "mpfb_realistic",
-        rig_profile: str = "mpfb2",
+        avatar_type: str = "vrm_virtual",
+        rig_profile: str = "vrm",
         collection_name: str = "",
     ) -> str:
-        """Persist the styled digital human avatar collection (MPFB2 / VRoid VRM / Custom / GNM) into reusable `character.blend`, `character.json`, and `preview.jpg`."""
+        """Persist the virtual digital human avatar collection (VRoid VRM / Custom GLB/FBX) into reusable `character.blend`, `character.json`, and `preview.jpg`."""
         aid = sanitize_asset_id(avatar_id)
         av_dir = store.avatar_dir(aid)
         av_dir.mkdir(parents=True, exist_ok=True)
@@ -435,11 +403,11 @@ def create_digital_human_mcp_server(
         save_res = await rpc.call("dh_save_avatar", {"avatar_collection_name": col, "dest_blend_path": str(blend_dest)})
         scene_info = await rpc.call("inspect_scene")
         armatures = scene_info.get("armatures") or []
-        arm_name = next((a for a in armatures if aid in a), armatures[0] if armatures else f"Rig_{aid}")
+        arm_name = next((a for a in armatures if aid in a), armatures[0] if armatures else f"VRM_Rig_{aid}")
         objs = scene_info.get("objects") or []
         body_name = next(
             (str(o["name"]) for o in objs if o.get("type") == "MESH" and (aid in str(o.get("name")) or str(o.get("name")).lower() in ("face", "head"))),
-            f"MPFB_Body_{aid}",
+            "Face",
         )
 
         # Render portrait preview thumbnail if a camera exists

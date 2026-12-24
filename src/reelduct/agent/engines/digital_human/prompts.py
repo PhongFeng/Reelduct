@@ -15,9 +15,8 @@ SCENE_TEMPLATE_DESC: dict[str, str] = {
 }
 
 AVATAR_TYPE_DESC: dict[str, str] = {
-    "mpfb_realistic": "写实 3D 人类精模 (MPFB2 + MakeHuman CC0 真实皮肤 SSS / 发片 / 剪裁西装 / 163 骨骼)",
     "vrm_virtual": "虚拟主播角色 (VRoid .vrm 标准骨骼与高精动漫表情口型)",
-    "custom_upload": "用户自定义上传 3D 角色 (.vrm / .glb / .fbx)",
+    "custom_upload": "用户自定义上传虚拟角色 (.vrm / .glb / .fbx)",
     "gnm_legacy": "Google GNM Body v4 参数化人体基底",
 }
 
@@ -31,7 +30,7 @@ def build_digital_human_blueprint_prompt(
 ) -> str:
     opts = dispatch.options
     avatar_exists = any(a.get("id") == opts.avatar_id for a in existing_avatars)
-    avatar_type_label = AVATAR_TYPE_DESC.get(opts.avatar_type, AVATAR_TYPE_DESC["mpfb_realistic"])
+    avatar_type_label = AVATAR_TYPE_DESC.get(opts.avatar_type, AVATAR_TYPE_DESC["vrm_virtual"])
     avatar_note = (
         f"复用已入库高精角色 `{opts.avatar_id}`（类型={avatar_type_label}，无需重做外貌）"
         if (avatar_exists and not opts.avatar_create_prompt.strip() and not opts.avatar_upload_id.strip())
@@ -86,7 +85,7 @@ def build_digital_human_blueprint_prompt(
   "paradigm": "digital_human",
   "character": {{
     "id": "{opts.avatar_id}",
-    "name": "林语（示例，可自定义中文艺名）",
+    "name": "星野樱（示例，可自定义中文艺名）",
     "gender": "{opts.avatar_gender}",
     "outfit": "{opts.avatar_outfit}",
     "style_summary": "简述发型、服装配色与整体气质"
@@ -153,44 +152,34 @@ def build_digital_human_execution_prompt(
     evolution_section: str = "",
 ) -> str:
     opts = dispatch.options
-    is_vrm = opts.avatar_type == "vrm_virtual" or opts.avatar_id.startswith("vroid_")
+    is_vrm = opts.avatar_type != "gnm_legacy"
     if opts.avatar_upload_id.strip():
         avatar_instruction = (
-            f"用户已上传自定义 3D 数字人模型（`project.config.json[\"avatar_upload_local_path\"]`）。\n"
+            f"用户已上传自定义 3D 虚拟人模型（`project.config.json[\"avatar_upload_local_path\"]`）。\n"
             f"  1) 先调用 `dh_import_avatar_asset(asset_path=<avatar_upload_local_path>, avatar_id='{opts.avatar_id}', avatar_type='custom_upload')` 导入并自动归一化朝向与骨骼；\n"
             f"  2) 调用 `dh_save_reusable_avatar(avatar_id='{opts.avatar_id}', name='{opts.avatar_id}', avatar_type='custom_upload', rig_profile=<返回的 rig_profile>)` 入库永久复用！"
         )
     elif avatar_exists and not force_recreate_avatar:
         avatar_instruction = (
-            f"高精数字人资产 `{opts.avatar_id}` 已存在于本地资产库中！**禁止重新构建基础网格或套简易方块壳层**，"
-            f"请在清空初始物体后直接调用 `dh_load_avatar(avatar_id='{opts.avatar_id}')` 秒级复用该高精人物，保持跨视频外貌 100% 一致！"
+            f"高精虚拟人资产 `{opts.avatar_id}` 已存在于本地资产库中！**禁止重新构建基础网格或套简易方块壳层**，"
+            f"请在清空初始物体后直接调用 `dh_load_avatar(avatar_id='{opts.avatar_id}')` 秒级复用该角色，保持跨视频外貌 100% 一致！"
         )
-    elif opts.avatar_type == "vrm_virtual":
+    else:
         vrm_fallback = "AvatarSample_B.vrm" if opts.avatar_gender == "male" else "AvatarSample_A.vrm"
         avatar_instruction = (
             f"虚拟角色 `{opts.avatar_id}` 尚未入库。请调用 `dh_import_avatar_asset(asset_path='{vrm_fallback}', avatar_id='{opts.avatar_id}', avatar_type='vrm_virtual')` 导入 VRoid 高精模型，"
             f"并用 `dh_save_reusable_avatar(..., avatar_type='vrm_virtual', rig_profile='vrm')` 入库复用！"
         )
-    elif opts.avatar_type == "gnm_legacy":
-        avatar_instruction = (
-            f"请调用 `dh_gnm_create_base_avatar(avatar_id='{opts.avatar_id}', gender='{opts.avatar_gender}', seed=42)` 构建 GNM 基底并保存复用。"
-        )
-    else:
-        avatar_instruction = (
-            f"写实 3D 精模角色 `{opts.avatar_id}` 尚未入库。**严禁使用 bpy 基础几何体拼凑白模/塑料壳层衣服或头发！**\n"
-            f"  1) 直接调用 `dh_create_mpfb_avatar(avatar_id='{opts.avatar_id}', gender='{opts.avatar_gender}', outfit='{opts.avatar_outfit}', ethnicity='asian', style_hint='{opts.avatar_create_prompt or ''}')` 一键生成具备真实 SSS 亚洲肤质、多层睫毛与黑棕瞳孔、发片与合体商务西装的 163 骨骼 MPFB2 高精人物；\n"
-            f"  2) 调用 `dh_save_reusable_avatar(avatar_id='{opts.avatar_id}', name='{opts.avatar_id}', gender='{opts.avatar_gender}', outfit='{opts.avatar_outfit}', avatar_type='mpfb_realistic', rig_profile='mpfb2')` 永久入库复用！"
-        )
 
-    return f"""你是 Reelduct 2.0 首席数字人虚拟制片导演 Agent。请先阅读 `skills/SKILL.md`，严格使用已挂载的 `reelduct_digital_human` MCP 制片工具链交付广播级写实/虚拟数字人成片。
+    return f"""你是 Reelduct 首席虚拟数字人制片导演 Agent。请先阅读 `skills/SKILL.md`，严格使用已挂载的 `reelduct_digital_human` MCP 制片工具链交付广播级虚拟数字人成片。
 
 ## 本次任务指令
 {dispatch.prompt}
 
 ## 目标制作规格
 - 分辨率与帧率：`{width}×{height} @ {fps} fps`（比例 `{opts.aspect_ratio}`）
-- 渲染引擎：`{opts.dh_render_engine}` Metal GPU（samples={render_samples} · AgX + OIDN 去噪）
-- 角色轨道：`{opts.avatar_type}` | 角色 ID：`{opts.avatar_id}` | 景别：`{opts.dh_framing}`
+- 渲染引擎：`{opts.dh_render_engine}` Metal GPU（samples={render_samples} · AgX）
+- 角色类型：`{opts.avatar_type}` | 角色 ID：`{opts.avatar_id}` | 景别：`{opts.dh_framing}`
 - 演播场景：`{opts.dh_scene_template}`（2.5D 虚拟制片 4K 虚化影棚 + Poly Haven Studio HDRI）
 - 音色：`{opts.voice}` ({opts.language}) | 烧录中文字幕：`{opts.enable_subtitles}`
 
@@ -201,14 +190,14 @@ def build_digital_human_execution_prompt(
 
 ## 必选执行闭环（严禁手写粗糙方块房间或塑料壳层！）
 1. 调用 `dh_get_workspace_state()` 读取已审批 `storyboard.json` 与 `project.config.json`。
-2. 准备数字人角色：按上述策略加载已有角色（`dh_load_avatar`）或构建/导入新角色（`dh_create_mpfb_avatar` / `dh_import_avatar_asset`）并保存复用。记录角色的头部高度 `head_z`（约 `1.40~1.62m`）。
+2. 准备虚拟人角色：按上述策略加载已有角色（`dh_load_avatar`）或导入新角色（`dh_import_avatar_asset`）并保存复用。记录角色的头部高度 `head_z`（约 `1.40~1.62m`）。
 3. **必须调用 `dh_setup_virtual_studio(...)`** 一键搭建 2.5D 虚拟制片摄影棚：
    - 传入 `template='{opts.dh_scene_template}'`、`custom_prompt='{opts.dh_scene_prompt}'`、`avatar_head_z=<head_z + 0.05>`、`avatar_x=0.0`、`render_engine='{opts.dh_render_engine}'`、`stylized_vrm={str(is_vrm)}`；
    - 该工具会自动加载 4K AI 实景虚化摄影棚弧形背景墙 + 匹配 Poly Haven 2K Studio HDRI + 3 点人像眼神柔光箱 + 52mm `f/2.4` 物理光学景深镜头。**禁止再用 bpy 方块手工搭建粗糙房间墙面或柱子！**
 4. 若 `storyboard.json["scene"]` 指定了 `screen_title` / `screen_bullets`，调用 `dh_update_studio_screen(...)` 在人物侧后方挂上一块超薄拉丝铝悬浮玻璃大屏 `display_01`（如位置 `[0.95, 0.72, head_z]` 或 `[-0.95, 0.72, head_z]`，绝不遮挡人物身体）。
 5. 调用 `dh_synthesize_and_align_performance()` 合成 Qwen3-TTS 配音、执行 `mlx-whisper + pypinyin` 中文音素/关键词强对齐并生成 `timeline.json`。
-6. 调用 `dh_bake_performance_timeline()` 将 15 种中文口型、表情、自然眨眼、眼神、呼吸、20+ 关键词手势与运镜自动烘焙至角色骨架（自动适配 MPFB2 163 骨骼 / VRoid VRM 表情键 / GLB ARKit / GNM）。
+6. 调用 `dh_bake_performance_timeline()` 将 15 种中文口型、表情、自然眨眼、眼神、呼吸、20+ 关键词手势与运镜自动烘焙至虚拟人骨架（自动适配 VRoid VRM 0.0 & 1.0 / ARKit GLB / FBX）。
 7. 调用 `dh_check_framing_and_occlusion()` 验证头部安全区入镜且零前景遮挡；如有告警立即微调相机或屏位。
-8. **必须调用 `dh_render_lipsync_contact_sheet()`** 审视 6 宫格口型/闭唇/手势/影棚光影验收图（检查肤质自然度、发丝与服装无穿模、双手自然张开、口型清晰）。
+8. **必须调用 `dh_render_lipsync_contact_sheet()`** 审视 6 宫格口型/闭唇/手势/影棚光影验收图（检查面部表情生动、双手自然张开、口型清晰）。
 9. **必须调用 `dh_render_and_compose(burn_subtitles={str(opts.enable_subtitles)})`** 完成 Metal GPU 帧序列渲染、FFmpeg 音画与中文字幕封装及质量门禁校验，确认 `qc.passed == true` 后输出简洁中文交付总结。
 """

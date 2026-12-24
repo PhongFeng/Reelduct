@@ -386,7 +386,7 @@ def load_avatar_blend(
     arm_obj = next((o for o in new_objs if o.type == "ARMATURE"), None)
     body_obj = next((o for o in new_objs if o.type == "MESH" and o.data and o.data.shape_keys), None)
     if body_obj is None:
-        body_obj = next((o for o in new_objs if o.type == "MESH" and ("GNM_Body" in o.name or "MPFB_Body" in o.name)), None)
+        body_obj = next((o for o in new_objs if o.type == "MESH" and "GNM_Body" in o.name), None)
     if body_obj is None:
         body_obj = next((o for o in new_objs if o.type == "MESH"), None)
 

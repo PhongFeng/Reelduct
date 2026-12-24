@@ -213,8 +213,8 @@ class Database:
             ("projects", "auto_remove_silence", "INTEGER NOT NULL DEFAULT 0"),
             ("projects", "edit_audio_mode", "TEXT NOT NULL DEFAULT 'enhance_original'"),
             ("projects", "subtitle_style", "TEXT NOT NULL DEFAULT 'clean_zh'"),
-            ("projects", "avatar_type", "TEXT NOT NULL DEFAULT 'mpfb_realistic'"),
-            ("projects", "avatar_id", "TEXT NOT NULL DEFAULT 'mpfb_linyu'"),
+            ("projects", "avatar_type", "TEXT NOT NULL DEFAULT 'vrm_virtual'"),
+            ("projects", "avatar_id", "TEXT NOT NULL DEFAULT 'vroid_sakura'"),
             ("projects", "avatar_upload_id", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "avatar_upload_filename", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "avatar_create_prompt", "TEXT NOT NULL DEFAULT ''"),
@@ -224,7 +224,7 @@ class Database:
             ("projects", "dh_backdrop_mode", "TEXT NOT NULL DEFAULT 'ai_virtual_studio'"),
             ("projects", "dh_scene_prompt", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "dh_framing", "TEXT NOT NULL DEFAULT 'half_body'"),
-            ("projects", "dh_render_engine", "TEXT NOT NULL DEFAULT 'CYCLES'"),
+            ("projects", "dh_render_engine", "TEXT NOT NULL DEFAULT 'EEVEE'"),
             ("projects", "dh_quality", "TEXT NOT NULL DEFAULT 'standard'"),
             ("projects", "dh_speech_speed", "REAL NOT NULL DEFAULT 1.0"),
             ("projects", "draft_storyboard_json", "TEXT NOT NULL DEFAULT ''"),
@@ -343,8 +343,8 @@ class Database:
         auto_remove_silence: bool = False,
         edit_audio_mode: str = "enhance_original",
         subtitle_style: str = "clean_zh",
-        avatar_type: str = "mpfb_realistic",
-        avatar_id: str = "mpfb_linyu",
+        avatar_type: str = "vrm_virtual",
+        avatar_id: str = "vroid_sakura",
         avatar_upload_id: str = "",
         avatar_upload_filename: str = "",
         avatar_create_prompt: str = "",
@@ -354,7 +354,7 @@ class Database:
         dh_backdrop_mode: str = "ai_virtual_studio",
         dh_scene_prompt: str = "",
         dh_framing: str = "half_body",
-        dh_render_engine: str = "CYCLES",
+        dh_render_engine: str = "EEVEE",
         dh_quality: str = "standard",
         dh_speech_speed: float = 1.0,
     ) -> dict[str, Any]:
@@ -605,8 +605,16 @@ class Database:
             "auto_remove_silence": bool(row["auto_remove_silence"]) if "auto_remove_silence" in keys else False,
             "edit_audio_mode": (row["edit_audio_mode"] if "edit_audio_mode" in keys else "") or "enhance_original",
             "subtitle_style": (row["subtitle_style"] if "subtitle_style" in keys else "") or "clean_zh",
-            "avatar_type": (row["avatar_type"] if "avatar_type" in keys else "") or "mpfb_realistic",
-            "avatar_id": (row["avatar_id"] if "avatar_id" in keys else "") or "mpfb_linyu",
+            "avatar_type": (
+                row["avatar_type"]
+                if ("avatar_type" in keys and row["avatar_type"] in ("vrm_virtual", "custom_upload", "gnm_legacy"))
+                else "vrm_virtual"
+            ),
+            "avatar_id": (
+                "vroid_sakura"
+                if ("avatar_id" not in keys or not row["avatar_id"] or str(row["avatar_id"]).startswith("mpfb_"))
+                else row["avatar_id"]
+            ),
             "avatar_upload_id": (row["avatar_upload_id"] if "avatar_upload_id" in keys else "") or "",
             "avatar_upload_filename": (row["avatar_upload_filename"] if "avatar_upload_filename" in keys else "") or "",
             "avatar_create_prompt": (row["avatar_create_prompt"] if "avatar_create_prompt" in keys else "") or "",
@@ -616,7 +624,7 @@ class Database:
             "dh_backdrop_mode": (row["dh_backdrop_mode"] if "dh_backdrop_mode" in keys else "") or "ai_virtual_studio",
             "dh_scene_prompt": (row["dh_scene_prompt"] if "dh_scene_prompt" in keys else "") or "",
             "dh_framing": (row["dh_framing"] if "dh_framing" in keys else "") or "half_body",
-            "dh_render_engine": (row["dh_render_engine"] if "dh_render_engine" in keys else "") or "CYCLES",
+            "dh_render_engine": (row["dh_render_engine"] if "dh_render_engine" in keys else "") or "EEVEE",
             "dh_quality": (row["dh_quality"] if "dh_quality" in keys else "") or "standard",
             "dh_speech_speed": float(row["dh_speech_speed"]) if ("dh_speech_speed" in keys and row["dh_speech_speed"]) else 1.0,
             "draft_storyboard": draft_obj,

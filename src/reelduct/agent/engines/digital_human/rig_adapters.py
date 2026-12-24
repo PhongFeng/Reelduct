@@ -3,9 +3,8 @@
 Drives 15 Mandarin visemes, mouth-safe expressions, natural blinks, eye gaze, breathing,
 20 keyword-anchored upper-body + finger gestures, and 5 studio camera motions uniformly across:
   - `vrm`       : VRoid / VRM 0.0 and VRM 1.0 avatars (native humanoid + BlendShape / Expression binds)
-  - `mpfb2`     : MPFB2 163-bone realistic 3D humans (body + facial bone articulation + optional shape keys)
   - `arkit_glb` : Custom uploaded `.glb` / `.fbx` avatars (Mixamo / Ready Player Me / ARKit 52)
-  - `gnm`       : Legacy Google GNM Body v4 64-joint avatars (100% backward compatible)
+  - `gnm`       : Legacy Google GNM Body v4 64-joint avatars (backward compatible)
 """
 from __future__ import annotations
 
@@ -133,55 +132,6 @@ VRM1_ATTR_TO_CANONICAL: dict[str, str] = {
     "right_little_distal": "r_little_3",
 }
 
-MPFB2_BONE_MAP: dict[str, str] = {
-    "hips": "root",
-    "spine_1": "spine04",
-    "spine_2": "spine02",
-    "spine_3": "spine01",
-    "neck": "neck02",
-    "head": "head",
-    "left_eye": "eye.L",
-    "right_eye": "eye.R",
-    "left_shoulder": "clavicle.L",
-    "left_arm": "upperarm01.L",
-    "left_elbow": "lowerarm01.L",
-    "left_hand": "wrist.L",
-    "right_shoulder": "clavicle.R",
-    "right_arm": "upperarm01.R",
-    "right_elbow": "lowerarm01.R",
-    "right_hand": "wrist.R",
-    "l_thumb_1": "finger1-1.L",
-    "l_thumb_2": "finger1-2.L",
-    "l_thumb_3": "finger1-3.L",
-    "l_index_1": "finger2-1.L",
-    "l_index_2": "finger2-2.L",
-    "l_index_3": "finger2-3.L",
-    "l_middle_1": "finger3-1.L",
-    "l_middle_2": "finger3-2.L",
-    "l_middle_3": "finger3-3.L",
-    "l_ring_1": "finger4-1.L",
-    "l_ring_2": "finger4-2.L",
-    "l_ring_3": "finger4-3.L",
-    "l_little_1": "finger5-1.L",
-    "l_little_2": "finger5-2.L",
-    "l_little_3": "finger5-3.L",
-    "r_thumb_1": "finger1-1.R",
-    "r_thumb_2": "finger1-2.R",
-    "r_thumb_3": "finger1-3.R",
-    "r_index_1": "finger2-1.R",
-    "r_index_2": "finger2-2.R",
-    "r_index_3": "finger2-3.R",
-    "r_middle_1": "finger3-1.R",
-    "r_middle_2": "finger3-2.R",
-    "r_middle_3": "finger3-3.R",
-    "r_ring_1": "finger4-1.R",
-    "r_ring_2": "finger4-2.R",
-    "r_ring_3": "finger4-3.R",
-    "r_little_1": "finger5-1.R",
-    "r_little_2": "finger5-2.R",
-    "r_little_3": "finger5-3.R",
-}
-
 GNM_BONE_MAP: dict[str, str] = {
     "hips": "hips",
     "spine_1": "spine_1",
@@ -291,72 +241,6 @@ MANDARIN_TO_ARKIT: dict[str, dict[str, float]] = {
     "viseme_ou": {"jawOpen": 0.28, "mouthPucker": 0.82},
 }
 
-# Maps our 15 Mandarin visemes -> MPFB2 `default` facial bone character-space rotations (degrees)
-# Tested against MPFB2 `default` 163-bone rig:
-#   jaw pitch_x > 0 opens mouth downward!
-#   oris01/02 = lower lip center, oris06/05 = upper lip center, oris03/04.L/R = mouth corners, risorius02/03 = cheek pull!
-MANDARIN_TO_MPFB2_FACE: dict[str, dict[str, tuple[float, float, float]]] = {
-    "viseme_sil": {},
-    "viseme_PP": {
-        "jaw": (-2.5, 0.0, 0.0),
-        "oris01": (-10.0, 0.0, 0.0),
-        "oris06": (9.0, 0.0, 0.0),
-    },
-    "viseme_FF": {
-        "jaw": (3.5, 0.0, 0.0),
-        "oris01": (-12.0, 0.0, 0.0),
-        "oris06": (-6.0, 0.0, 0.0),
-    },
-    "viseme_TH": {"jaw": (5.5, 0.0, 0.0)},
-    "viseme_DD": {"jaw": (7.5, 0.0, 0.0)},
-    "viseme_kk": {"jaw": (9.5, 0.0, 0.0)},
-    "viseme_CH": {
-        "jaw": (6.0, 0.0, 0.0),
-        "oris03.L": (0.0, 0.0, -14.0),
-        "oris03.R": (0.0, 0.0, 14.0),
-        "oris06": (-8.0, 0.0, 0.0),
-    },
-    "viseme_SS": {
-        "jaw": (3.8, 0.0, 0.0),
-        "oris03.L": (0.0, 0.0, 14.0),
-        "oris03.R": (0.0, 0.0, -14.0),
-    },
-    "viseme_nn": {"jaw": (6.0, 0.0, 0.0)},
-    "viseme_RR": {
-        "jaw": (6.5, 0.0, 0.0),
-        "oris03.L": (0.0, 0.0, -12.0),
-        "oris03.R": (0.0, 0.0, 12.0),
-    },
-    "viseme_aa": {
-        "jaw": (16.5, 0.0, 0.0),
-        "oris01": (8.0, 0.0, 0.0),
-        "oris06": (-7.0, 0.0, 0.0),
-    },
-    "viseme_E": {
-        "jaw": (10.5, 0.0, 0.0),
-        "oris03.L": (0.0, 0.0, 15.0),
-        "oris03.R": (0.0, 0.0, -15.0),
-    },
-    "viseme_ih": {
-        "jaw": (5.0, 0.0, 0.0),
-        "oris03.L": (-5.0, 0.0, 18.0),
-        "oris03.R": (-5.0, 0.0, -18.0),
-    },
-    "viseme_oh": {
-        "jaw": (13.0, 0.0, 0.0),
-        "oris03.L": (0.0, 0.0, -18.0),
-        "oris03.R": (0.0, 0.0, 18.0),
-        "oris06": (-10.0, 0.0, 0.0),
-    },
-    "viseme_ou": {
-        "jaw": (8.0, 0.0, 0.0),
-        "oris03.L": (0.0, 0.0, -24.0),
-        "oris03.R": (0.0, 0.0, 24.0),
-        "oris06": (-12.0, 0.0, 0.0),
-        "oris01": (10.0, 0.0, 0.0),
-    },
-}
-
 
 # ------------------------------------------- Rig Inspection & Profile Detection
 def _extract_vrm_metadata(arm_obj: Any) -> tuple[dict[str, str], dict[str, list[tuple[str, str, float]]]]:
@@ -430,7 +314,7 @@ def _extract_vrm_metadata(arm_obj: Any) -> tuple[dict[str, str], dict[str, list[
 
 
 def detect_rig_profile(arm_obj: Any, body_obj: Any | None = None) -> dict[str, Any]:
-    """Detect whether an armature is `vrm`, `mpfb2`, `gnm`, or `arkit_glb` and resolve bone + facial bindings."""
+    """Detect whether an armature is `vrm`, `gnm`, or `arkit_glb` and resolve bone + facial bindings."""
     bones = set(arm_obj.data.bones.keys())
     custom_profile = str(arm_obj.get("reelduct_rig_profile") or "").strip().lower()
 
@@ -443,16 +327,7 @@ def detect_rig_profile(arm_obj: Any, body_obj: Any | None = None) -> dict[str, A
             "vrm_expr_binds": vrm_expr_binds,
         }
 
-    # 2. Check MPFB2 default rig (`upperarm01.L`, `spine01`, `jaw`)
-    if custom_profile == "mpfb2" or ("upperarm01.L" in bones and "spine01" in bones):
-        bmap = {k: v for k, v in MPFB2_BONE_MAP.items() if v in bones}
-        return {
-            "profile": "mpfb2",
-            "bone_map": bmap,
-            "vrm_expr_binds": {},
-        }
-
-    # 3. Check GNM v4 (`spine_3`, `left_arm`, `right_elbow`)
+    # 2. Check GNM v4 (`spine_3`, `left_arm`, `right_elbow`)
     if custom_profile == "gnm" or ("spine_3" in bones and "left_arm" in bones and "right_elbow" in bones):
         bmap = {k: v for k, v in GNM_BONE_MAP.items() if v in bones}
         return {
@@ -549,7 +424,7 @@ def _set_bone_char_euler(
 ) -> None:
     """Apply character-space Euler `(pitch_x, roll_y, yaw_z)` cleanly into any skeleton's local bone space.
 
-    Crucial cross-rig invariance for T-pose (VRM) vs A-pose (MPFB2/GNM):
+    Crucial cross-rig invariance for T-pose (VRM) vs A-pose (GLB/GNM):
       - Upper arms (`left_arm` / `right_arm`): compose `Rx(pitch) @ Rz(yaw) @ Ry(roll)` so `Ry(roll)` FIRST
         drops any T-pose/A-pose arm down to natural sides (`-Z`), and THEN `Rx(pitch < 0)` cleanly lifts
         the arm forward toward camera (`-Y`) rather than twisting around the T-pose bone axis!
@@ -807,7 +682,7 @@ def bake_universal_digital_human_timeline(
     body_mesh_name: str = "",
     timeline_json_path: str | Path,
 ) -> dict[str, Any]:
-    """Bake audio-first unified timeline onto ANY Digital Human rig (`vrm`, `mpfb2`, `arkit_glb`, or `gnm`)."""
+    """Bake audio-first unified timeline onto ANY Digital Human rig (`vrm`, `arkit_glb`, or `gnm`)."""
     tl = json.loads(Path(timeline_json_path).read_text(encoding="utf-8"))
     arm_obj = bpy.data.objects.get(armature_name) if armature_name else None
     if arm_obj is None or arm_obj.type != "ARMATURE":
@@ -1000,58 +875,6 @@ def bake_universal_digital_human_timeline(
                         kb.value = val
                         kb.keyframe_insert(data_path="value", frame=f)
                         prev_ak[(mobj.name, orig_k)] = val
-
-    elif profile == "mpfb2":
-        # MPFB2 `default` 163-bone rig: articulate jaw, lips, mouth corners, cheeks, eyelids, brows per frame!
-        mpfb_face_bones = [
-            b for b in (
-                "jaw", "oris01", "oris02", "oris06", "oris05",
-                "oris03.L", "oris03.R", "oris04.L", "oris04.R",
-                "risorius02.L", "risorius02.R", "risorius03.L", "risorius03.R",
-                "orbicularis03.L", "orbicularis03.R", "orbicularis04.L", "orbicularis04.R",
-                "levator03.L", "levator03.R", "levator04.L", "levator04.R",
-            )
-            if b in arm_obj.pose.bones
-        ]
-        viseme_keys_baked = len(mpfb_face_bones)
-        prev_fb: dict[str, tuple[float, float, float]] = {}
-        for f in range(1, total_frames + 1):
-            vmap = visemes_by_frame.get(str(f)) or {}
-            speaking = not bool(vmap.get("viseme_sil")) and any(float(v) > 0.05 for k, v in vmap.items() if k != "viseme_sil")
-            fb_rot: dict[str, tuple[float, float, float]] = {b: (0.0, 0.0, 0.0) for b in mpfb_face_bones}
-
-            if not vmap.get("viseme_sil"):
-                for m_vis, mv_w in vmap.items():
-                    mw = float(mv_w or 0.0)
-                    if mw < 0.02:
-                        continue
-                    for bname, rot in MANDARIN_TO_MPFB2_FACE.get(m_vis, {}).items():
-                        if bname in fb_rot:
-                            fb_rot[bname] = _add_deg(fb_rot[bname], rot, scale=mw)
-
-            # Warm smile + brow expressions on MPFB2 face bones
-            seg = seg_by_frame.get(f) or (segments[-1] if segments else {})
-            expr_cfg = seg.get("expression") if isinstance(seg.get("expression"), dict) else {"smile": 0.45}
-            smile_w = max(float(expr_cfg.get("smile") or 0.0), float(expr_cfg.get("warm") or 0.0)) * (0.45 if speaking else 0.9)
-            if smile_w > 0.01:
-                for b_l, b_r in (("oris03.L", "oris03.R"), ("risorius03.L", "risorius03.R")):
-                    if b_l in fb_rot:
-                        fb_rot[b_l] = _add_deg(fb_rot[b_l], (-8.0, 0.0, 12.0), scale=smile_w)
-                    if b_r in fb_rot:
-                        fb_rot[b_r] = _add_deg(fb_rot[b_r], (-8.0, 0.0, -12.0), scale=smile_w)
-
-            # Natural eyelid blinks (`orbicularis03.L/R` upper eyelid down, `orbicularis04.L/R` slight lift)
-            b_val = blink_map.get(f, 0.0)
-            if b_val > 0.01:
-                for b_up in ("orbicularis03.L", "orbicularis03.R"):
-                    if b_up in fb_rot:
-                        fb_rot[b_up] = _add_deg(fb_rot[b_up], (26.0, 0.0, 0.0), scale=b_val)
-
-            for bname, rxyz in fb_rot.items():
-                prev = prev_fb.get(bname)
-                if f in (1, total_frames) or prev is None or max(abs(rxyz[i] - prev[i]) for i in range(3)) > 0.6:
-                    _set_bone_char_euler(arm_obj, bname, rxyz, f)
-                    prev_fb[bname] = rxyz
 
     # =========================================================================
     # LAYER 3: Upper-Body Breathing, Gaze, 20 Keyword-Anchored Gestures + Fingers
@@ -1267,7 +1090,7 @@ def check_universal_framing(
     camera_name: str = "",
     frame: int = 1,
 ) -> dict[str, Any]:
-    """Verify avatar head/chest framing inside camera view across VRM, MPFB2, GLB, and GNM avatars."""
+    """Verify avatar head/chest framing inside camera view across VRM, GLB, and GNM avatars."""
     scene = bpy.context.scene
     scene.frame_set(int(frame))
     arm_obj = bpy.data.objects.get(armature_name) if armature_name else next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)

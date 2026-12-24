@@ -3,8 +3,8 @@
 ## 1. 范式定位与适用场景
 
 - **范式标识**：`digital_human`（垂直专项 · 大模型角色：**数字人制片美术 + 虚拟影棚灯光 + 表演导演**）
-- **像素/画面来源**：**双轨高精角色**（`MPFB2 v2.0.18 + MakeHuman CC0 写实 3D 精模` + `VRoid .vrm / 自定义 .glb/.fbx 虚拟主播` + 向下兼容 `Google GNM Body v4`）+ **2.5D 虚拟制片摄影棚**（4K AI 实景虚化弧形背景墙 + Poly Haven Studio HDRI + 52mm `f/2.4` 光学景深 + `Cycles Metal GPU / EEVEE Metal`）+ `本地 Qwen3-TTS Base-bf16` + `MLX-Whisper & pypinyin 中文音素强对齐`
-- **核心优势**：写实人类与虚拟主播双轨广播级画质（真实 SSS 亚洲肤质、多层次发片、零穿模合体西装、57 组 VRM 动漫表情）、4K 实景光学虚化摄影棚与物理眼神光、人物资产跨影棚永久复用、15 种普通话口型与 20+ 关键词手势（提前 `0.35s` 起势）跨骨架统一驱动，详见 [ADR-007](../adr/ADR-007-mpfb2-vrm-25d-virtual-studio.md)。
+- **像素/画面来源**：**高精虚拟主播角色**（`VRoid .vrm` 预置角色 + 用户自定义 `.vrm`/`.glb`/`.fbx` 上传）+ **2.5D 虚拟制片摄影棚**（4K AI 实景虚化弧形背景墙 + Poly Haven Studio HDRI + 52mm `f/2.4` 光学景深 + `EEVEE Metal / Cycles Metal GPU`）+ `本地 Qwen3-TTS Base-bf16` + `MLX-Whisper & pypinyin 中文音素强对齐`
+- **核心优势**：高精二次元/品牌虚拟主播画质（完整 MToon 材质与 57 组 VRM 表情/口型绑点）、4K 实景光学虚化摄影棚与物理眼神光、人物资产跨影棚永久复用、15 种普通话口型与 20+ 关键词手势（提前 `0.35s` 起势）跨骨架统一驱动，详见 [ADR-007](../adr/ADR-007-mpfb2-vrm-25d-virtual-studio.md)。
 - **能力边界**：适合知识口播、科技节目主持、虚拟主播发布、产品讲解与多语种译制；超写实单根发丝动力学与大幅布料实时物理仿真不在轻量化本地渲染预算内。
 
 ---
@@ -86,7 +86,6 @@ classDiagram
 
     class AvatarBuilders {
         <<module>>
-        +build_mpfb_realistic_avatar(...) dict
         +import_vrm_or_glb_avatar(...) dict
         +create_modern_studio_monitor(...) dict
     }

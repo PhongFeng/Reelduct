@@ -540,7 +540,7 @@ class DigitalHumanEngine(VideoEngine):
                 rpc = BlenderRpcClient(socket_path)
                 scene_info = await rpc.call("inspect_scene", timeout=30.0)
                 if not (scene_info.get("armatures") or []):
-                    av = store.get_avatar(avatar_id)
+                    av = store.get_avatar(avatar_id) or store.get_avatar("vroid_sakura")
                     if av:
                         await rpc.call("dh_load_avatar", {"blend_path": av["blend_path"]})
                     elif uploaded_avatar_local:
@@ -549,24 +549,12 @@ class DigitalHumanEngine(VideoEngine):
                             {"asset_path": uploaded_avatar_local, "avatar_id": avatar_id, "avatar_type": "custom_upload"},
                             timeout=120.0,
                         )
-                    elif opts.avatar_type == "gnm_legacy":
-                        await rpc.call(
-                            "dh_build_gnm_avatar",
-                            {
-                                "gnm_cache_dir": str(self.config.gnm_cache_dir),
-                                "avatar_id": avatar_id,
-                                "gender": opts.avatar_gender,
-                            },
-                        )
                     else:
+                        vrm_name = "AvatarSample_B.vrm" if opts.avatar_gender == "male" else "AvatarSample_A.vrm"
+                        vrm_p = self.config.vrm_cache_dir / vrm_name
                         await rpc.call(
-                            "dh_create_mpfb_avatar",
-                            {
-                                "avatar_id": avatar_id,
-                                "gender": opts.avatar_gender,
-                                "outfit": opts.avatar_outfit,
-                                "style_hint": opts.avatar_create_prompt,
-                            },
+                            "dh_import_avatar",
+                            {"asset_path": str(vrm_p), "avatar_id": avatar_id, "avatar_type": "vrm_virtual"},
                             timeout=120.0,
                         )
                 bg_p = store.get_scene_backdrop(opts.dh_scene_template) or store.get_scene_backdrop("tech_studio")
@@ -582,7 +570,7 @@ class DigitalHumanEngine(VideoEngine):
                             "height": height,
                             "fps": fps,
                             "samples": render_samples,
-                            "stylized_vrm": opts.avatar_type == "vrm_virtual",
+                            "stylized_vrm": True,
                         },
                         timeout=60.0,
                     )

@@ -96,7 +96,7 @@ export interface DigitalHumanAvatarInfo {
   id: string;
   name: string;
   gender: "female" | "male" | "neutral";
-  avatar_type?: "mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy";
+  avatar_type?: "vrm_virtual" | "custom_upload" | "gnm_legacy";
   rig_profile?: string;
   style_summary: string;
   default_voice: string;
@@ -139,7 +139,6 @@ export interface NodeCapabilities {
   downloader_plugins?: DownloaderPluginInfo[];
   gnm_ready?: boolean;
   gnm_models?: string[];
-  mpfb_ready?: boolean;
   vrm_addon_ready?: boolean;
   virtual_studio_backdrops?: string[];
   digital_human_mcp_ready?: boolean;
@@ -339,7 +338,7 @@ export interface ProjectSummary {
   auto_remove_silence?: boolean;
   edit_audio_mode?: "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck";
   subtitle_style?: "clean_zh" | "viral_bold" | "bilingual" | "none";
-  avatar_type?: "mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy";
+  avatar_type?: "vrm_virtual" | "custom_upload" | "gnm_legacy";
   avatar_id?: string;
   avatar_upload_id?: string;
   avatar_upload_filename?: string;
@@ -507,7 +506,7 @@ export interface RunOptionsPayload {
   auto_remove_silence?: boolean;
   edit_audio_mode?: "enhance_original" | "keep_original" | "dub_replace" | "voiceover_duck";
   subtitle_style?: "clean_zh" | "viral_bold" | "bilingual" | "none";
-  avatar_type?: "mpfb_realistic" | "vrm_virtual" | "custom_upload" | "gnm_legacy";
+  avatar_type?: "vrm_virtual" | "custom_upload" | "gnm_legacy";
   avatar_id?: string;
   avatar_upload_id?: string;
   avatar_upload_filename?: string;

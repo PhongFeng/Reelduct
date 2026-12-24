@@ -259,10 +259,8 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                         </div>
                       )}
                       <div>
-                        数字人 2.0（双轨高精）：
-                        {c.mpfb_ready ? "MPFB2 写实精模就绪" : "MPFB2 未装"}
-                        {" · "}
-                        {c.vrm_addon_ready ? "VRM 4.10 就绪" : "VRM 未装"}
+                        虚拟数字人：
+                        {c.vrm_addon_ready ? "VRoid VRM 4.10 就绪" : "VRM 扩展未装"}
                         {" · "}
                         4K 虚拟影棚 ({(c.virtual_studio_backdrops || []).length} 套)
                         {" · "}
@@ -270,12 +268,9 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                       </div>
                       {c.avatars && c.avatars.length > 0 && (
                         <div>
-                          数字人资产库 ({c.avatars.length})：
+                          虚拟角色资产库 ({c.avatars.length})：
                           {c.avatars
-                            .map(
-                              (av) =>
-                                `${av.avatar_type === "vrm_virtual" ? "[虚拟]" : av.avatar_type === "mpfb_realistic" ? "[写实]" : "[自定义]"}${av.name}(${av.id})`
-                            )
+                            .map((av) => `${av.name}(${av.id})`)
                             .join(" / ")}
                         </div>
                       )}
