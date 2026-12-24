@@ -22,11 +22,15 @@ EditGoalPreset = Literal["auto_enhance", "social_reframe", "highlight_cut", "dub
 ColorGradePreset = Literal["none", "natural_clean", "warm_cinema", "cool_tech", "vivid_commercial"]
 EditAudioMode = Literal["enhance_original", "keep_original", "dub_replace", "voiceover_duck"]
 SubtitleStyle = Literal["none", "clean_zh", "viral_bold", "bilingual"]
-DigitalHumanSceneTemplate = Literal["tech_studio", "warm_office", "minimal_stage", "custom"]
+DigitalHumanSceneTemplate = str
 DigitalHumanFraming = Literal["half_body", "close_up", "dynamic_multicam"]
 DigitalHumanGender = Literal["female", "male", "neutral"]
 AvatarType = Literal["vrm_virtual", "custom_upload", "gnm_legacy"]
 DigitalHumanBackdropMode = Literal["ai_virtual_studio", "full_3d"]
+AssetCategory = Literal["avatar", "character_3d", "studio_backdrop", "scene_3d", "prop", "hdri"]
+AssetSource = Literal["builtin", "upload", "extracted", "ai_generated"]
+AssetStatus = Literal["processing", "ready", "failed"]
+AssetImageSource = Literal["auto", "token_plan", "codex_native"]
 RunMode = Literal["script", "render"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 RunStage = Literal[
@@ -218,6 +222,30 @@ class DigitalHumanAvatarInfo(BaseModel):
         return "vrm_virtual"
 
 
+class AssetItem(BaseModel):
+    id: str
+    name: str
+    category: AssetCategory
+    source: AssetSource = "builtin"
+    status: AssetStatus = "ready"
+    summary: str = ""
+    tags: list[str] = Field(default_factory=list)
+    compatible_paradigms: list[str] = Field(default_factory=list)
+    rig_profile: str = ""
+    gender: str = ""
+    default_voice: str = ""
+    file_format: str = ""
+    file_size_bytes: int = 0
+    source_project_id: str = ""
+    node_id: str = ""
+    has_thumb: bool = False
+    thumb_url: str | None = None
+    meta: dict[str, Any] = Field(default_factory=dict)
+    error: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+
+
 class GenerationOptions(BaseModel):
     aspect_ratio: AspectRatio = "16:9"
     fps: int = 30
@@ -242,6 +270,7 @@ class GenerationOptions(BaseModel):
     blender_render_engine: BlenderRenderEngine = "CYCLES"
     blender_quality: BlenderQuality = "standard"
     enable_subtitles: bool = True
+    reference_asset_ids: list[str] = Field(default_factory=list)
     # Video editing & enhancement options
     source_url: str = ""
     source_upload_id: str = ""

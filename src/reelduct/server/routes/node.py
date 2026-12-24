@@ -118,5 +118,65 @@ async def download_source_upload(upload_id: str, request: Request) -> FileRespon
     storage = request.app.state.storage
     path = storage.resolve_source_upload(upload_id)
     if not path:
-        raise HTTPException(status_code=404, detail="Uploaded source video not found")
+        raise HTTPException(status_code=404, detail="Uploaded file not found")
     return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+
+
+@router.post("/assets/{asset_id}/sync")
+async def sync_node_asset(
+    asset_id: str,
+    request: Request,
+    metadata_json: str = Form(default="{}"),
+    thumb: UploadFile | None = File(default=None),
+) -> dict[str, object]:
+    """Receive lightweight asset metadata + thumbnail synced from Mac mini compute node."""
+    auth = request.app.state.auth
+    if not auth.verify_node_bearer(request.headers.get("authorization")):
+        raise HTTPException(status_code=401, detail="Invalid node bearer token")
+
+    db = request.app.state.db
+    storage = request.app.state.storage
+    hub = request.app.state.hub
+    try:
+        meta = json.loads(metadata_json or "{}")
+        if not isinstance(meta, dict):
+            meta = {}
+    except json.JSONDecodeError:
+        meta = {}
+
+    thumb_rel: str | None = None
+    if thumb is not None:
+        try:
+            thumb_rel = await storage.save_asset_thumb(asset_id, thumb)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    existing = db.get_asset(asset_id)
+    name = str(meta.get("name") or (existing["name"] if existing else asset_id))
+    category = str(meta.get("category") or (existing["category"] if existing else "prop"))
+    source = str(meta.get("source") or (existing["source"] if existing else "builtin"))
+    status = str(meta.get("status") or "ready")
+    asset = db.upsert_asset(
+        asset_id,
+        name=name,
+        category=category,
+        source=source,
+        status=status,
+        summary=str(meta.get("summary") or ""),
+        tags=meta.get("tags") if isinstance(meta.get("tags"), list) else None,
+        compatible_paradigms=meta.get("compatible_paradigms")
+        if isinstance(meta.get("compatible_paradigms"), list)
+        else None,
+        rig_profile=str(meta.get("rig_profile") or ""),
+        gender=str(meta.get("gender") or ""),
+        default_voice=str(meta.get("default_voice") or ""),
+        file_format=str(meta.get("file_format") or ""),
+        file_size_bytes=int(meta.get("file_size_bytes") or 0),
+        source_project_id=str(meta.get("source_project_id") or ""),
+        node_id=str(meta.get("node_id") or ""),
+        thumb_relpath=thumb_rel,
+        meta=meta.get("meta") if isinstance(meta.get("meta"), dict) else None,
+        error=str(meta.get("error") or ""),
+    )
+    hub.publish_studio("asset.updated", asset)
+    return {"asset": asset}

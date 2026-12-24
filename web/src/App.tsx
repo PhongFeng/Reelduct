@@ -1,12 +1,15 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
 import {
   api,
+  type AssetCategory,
+  type AssetItem,
   type AuthState,
   type ParadigmSpec,
   type ShowcaseItem,
   type StudioBootstrap,
 } from "./api";
+import { AssetLibraryView } from "./components/AssetLibraryView";
 import { LoginModal } from "./components/LoginModal";
 import { NodeStatusDrawer } from "./components/NodeStatusDrawer";
 import { ParadigmBar } from "./components/ParadigmBar";
@@ -23,11 +26,16 @@ export default function App() {
   const [paradigms, setParadigms] = useState<ParadigmSpec[]>([]);
   const [showcaseItems, setShowcaseItems] = useState<ShowcaseItem[]>([]);
   const [bootstrap, setBootstrap] = useState<StudioBootstrap | null>(null);
-  const [viewMode, setViewMode] = useState<"studio" | "showcase">("showcase");
+  const [viewMode, setViewMode] = useState<"studio" | "assets" | "showcase">("showcase");
   const [selectedParadigm, setSelectedParadigm] = useState<string>("programmatic_code");
   const [inspectParadigm, setInspectParadigm] = useState<ParadigmSpec | null>(null);
   const [showLogin, setShowLogin] = useState(false);
   const [showNodeDrawer, setShowNodeDrawer] = useState(false);
+  const [pendingAssetToUse, setPendingAssetToUse] = useState<AssetItem | null>(null);
+  const [assetLibraryLaunch, setAssetLibraryLaunch] = useState<{
+    action?: "upload" | "generate";
+    category?: AssetCategory;
+  } | null>(null);
   const [ready, setReady] = useState(false);
 
   const loadPublic = async () => {
@@ -41,6 +49,33 @@ export default function App() {
     setBootstrap(data);
     setParadigms(data.paradigms);
   };
+
+  const refreshAssets = useCallback(async () => {
+    try {
+      const res = await api.listAssets();
+      setBootstrap((prev) => (prev ? { ...prev, assets: res.assets } : prev));
+    } catch {
+      // ignore transient errors
+    }
+  }, []);
+
+  const handleUseAssetInStudio = useCallback((asset: AssetItem) => {
+    const targetParadigm =
+      asset.category === "avatar" || asset.category === "studio_backdrop"
+        ? "digital_human"
+        : "agent_orchestration";
+    setSelectedParadigm(targetParadigm);
+    setPendingAssetToUse(asset);
+    setViewMode("studio");
+  }, []);
+
+  const handleOpenAssetLibrary = useCallback(
+    (launch?: { action?: "upload" | "generate"; category?: AssetCategory }) => {
+      if (launch) setAssetLibraryLaunch(launch);
+      setViewMode("assets");
+    },
+    []
+  );
 
   const refreshAll = async () => {
     const me = await api.authMe();
@@ -122,11 +157,28 @@ export default function App() {
           nativeVideoModels={bootstrap.native_video_models || []}
           videoApiConfig={bootstrap.video_api_config}
           nodes={bootstrap.nodes}
+          assets={bootstrap.assets || []}
+          pendingAssetToUse={pendingAssetToUse}
+          onConsumePendingAsset={() => setPendingAssetToUse(null)}
+          onOpenAssetLibrary={handleOpenAssetLibrary}
+          onRefreshAssets={refreshAssets}
           onOpenNodeDrawer={() => setShowNodeDrawer(true)}
           onRefreshProjects={async () => {
             await loadStudio();
             await loadPublic();
           }}
+        />
+      ) : auth.authenticated && viewMode === "assets" && bootstrap ? (
+        <AssetLibraryView
+          assets={bootstrap.assets || []}
+          nodes={bootstrap.nodes}
+          voices={bootstrap.voices}
+          videoApiConfig={bootstrap.video_api_config}
+          initialLaunch={assetLibraryLaunch}
+          onConsumeLaunch={() => setAssetLibraryLaunch(null)}
+          onRefreshAssets={refreshAssets}
+          onUseAssetInStudio={handleUseAssetInStudio}
+          onOpenNodeDrawer={() => setShowNodeDrawer(true)}
         />
       ) : (
         <ShowcaseGallery

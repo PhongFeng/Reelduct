@@ -211,6 +211,13 @@ class AgentConfig:
         return self.agent_home / "scenes"
 
     @property
+    def assets_dir(self) -> Path:
+        env_dir = os.environ.get("REELDUCT_ASSETS_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir).expanduser().resolve()
+        return self.agent_home / "assets"
+
+    @property
     def blender_user_dir(self) -> Path:
         env_dir = os.environ.get("REELDUCT_BLENDER_USER_DIR", "").strip()
         if env_dir:

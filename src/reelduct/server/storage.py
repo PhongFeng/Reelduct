@@ -15,8 +15,22 @@ ALLOWED_STUDIO_FILES = {"final.mp4", "poster.jpg", "qc.json", "storyboard.json",
 ALLOWED_PUBLIC_FILES = {"final.mp4", "poster.jpg"}
 ALLOWED_SOURCE_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".flv", ".ts"}
 ALLOWED_AVATAR_UPLOAD_EXTS = {".vrm", ".glb", ".gltf", ".fbx"}
+ALLOWED_ASSET_UPLOAD_EXTS = {
+    ".vrm",
+    ".glb",
+    ".gltf",
+    ".fbx",
+    ".blend",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".exr",
+    ".hdr",
+}
 MAX_SOURCE_UPLOAD_BYTES = 500 * 1024 * 1024
 MAX_AVATAR_UPLOAD_BYTES = 150 * 1024 * 1024
+MAX_ASSET_UPLOAD_BYTES = 200 * 1024 * 1024
 
 
 class ArtifactStorage:
@@ -178,8 +192,86 @@ class ArtifactStorage:
             uid = self._validate_segment(upload_id)
         except ValueError:
             return None
-        for ext in (*ALLOWED_SOURCE_VIDEO_EXTS, *ALLOWED_AVATAR_UPLOAD_EXTS):
+        for ext in (*ALLOWED_SOURCE_VIDEO_EXTS, *ALLOWED_ASSET_UPLOAD_EXTS):
             cand = (self.uploads_dir / f"{uid}{ext}").resolve()
             if self.uploads_dir in cand.parents and cand.is_file():
                 return cand
         return None
+
+    async def save_asset_upload(
+        self,
+        upload: UploadFile,
+        *,
+        max_bytes: int = MAX_ASSET_UPLOAD_BYTES,
+        chunk_size: int = 1024 * 1024,
+    ) -> dict[str, Any]:
+        orig_name = Path((upload.filename or "asset.glb").replace("\\", "/")).name or "asset.glb"
+        ext = Path(orig_name).suffix.lower()
+        if ext not in ALLOWED_ASSET_UPLOAD_EXTS:
+            raise ValueError(
+                f"不支持的资产文件格式 ({ext})，支持 .vrm / .glb / .gltf / .fbx / .blend / .png / .jpg / .webp / .exr / .hdr"
+            )
+        upload_id = f"ast_{uuid.uuid4().hex[:14]}"
+        dest = (self.uploads_dir / f"{upload_id}{ext}").resolve()
+        if self.uploads_dir not in dest.parents:
+            raise ValueError("Invalid upload destination")
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        total = 0
+        try:
+            with tmp.open("wb") as out:
+                while True:
+                    chunk = await upload.read(chunk_size)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError(f"上传资产超过大小限制 ({max_bytes // (1024 * 1024)} MB)")
+                    out.write(chunk)
+            if total == 0:
+                raise ValueError("上传的资产文件为空")
+            tmp.replace(dest)
+            return {
+                "upload_id": upload_id,
+                "filename": orig_name,
+                "stored_name": dest.name,
+                "ext": ext,
+                "size_bytes": total,
+            }
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
+    @property
+    def asset_thumbs_dir(self) -> Path:
+        d = (self.root / "_assets").resolve()
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    async def save_asset_thumb(self, asset_id: str, upload: UploadFile) -> str:
+        aid = self._validate_segment(asset_id)
+        adir = (self.asset_thumbs_dir / aid).resolve()
+        if self.asset_thumbs_dir not in adir.parents:
+            raise ValueError("Invalid asset thumbnail directory")
+        adir.mkdir(parents=True, exist_ok=True)
+        dest = adir / "thumb.jpg"
+        await self.save_upload(dest, upload)
+        return f"_assets/{aid}/thumb.jpg"
+
+    def resolve_asset_thumb(self, asset_id: str) -> Path | None:
+        try:
+            aid = self._validate_segment(asset_id)
+        except ValueError:
+            return None
+        cand = (self.asset_thumbs_dir / aid / "thumb.jpg").resolve()
+        if self.asset_thumbs_dir in cand.parents and cand.is_file():
+            return cand
+        return None
+
+    def delete_asset_thumb(self, asset_id: str) -> None:
+        try:
+            aid = self._validate_segment(asset_id)
+        except ValueError:
+            return
+        adir = (self.asset_thumbs_dir / aid).resolve()
+        if adir.parent == self.asset_thumbs_dir and adir.exists():
+            shutil.rmtree(adir, ignore_errors=True)

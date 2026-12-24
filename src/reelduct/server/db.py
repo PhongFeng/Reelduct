@@ -133,6 +133,31 @@ CREATE TABLE IF NOT EXISTS provider_settings (
     value_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS assets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'builtin',
+    status TEXT NOT NULL DEFAULT 'ready',
+    summary TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    compatible_paradigms_json TEXT NOT NULL DEFAULT '[]',
+    rig_profile TEXT NOT NULL DEFAULT '',
+    gender TEXT NOT NULL DEFAULT '',
+    default_voice TEXT NOT NULL DEFAULT '',
+    file_format TEXT NOT NULL DEFAULT '',
+    file_size_bytes INTEGER NOT NULL DEFAULT 0,
+    source_project_id TEXT NOT NULL DEFAULT '',
+    node_id TEXT NOT NULL DEFAULT '',
+    thumb_relpath TEXT NOT NULL DEFAULT '',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_assets_category ON assets(category, updated_at DESC);
 """
 
 DEFAULT_EVOLUTION_RULES = [
@@ -201,6 +226,7 @@ class Database:
             ("projects", "blender_render_engine", "TEXT NOT NULL DEFAULT 'CYCLES'"),
             ("projects", "blender_quality", "TEXT NOT NULL DEFAULT 'standard'"),
             ("projects", "enable_subtitles", "INTEGER NOT NULL DEFAULT 1"),
+            ("projects", "reference_asset_ids_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("projects", "fps", "INTEGER NOT NULL DEFAULT 30"),
             ("projects", "source_url", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "source_upload_id", "TEXT NOT NULL DEFAULT ''"),
@@ -331,6 +357,7 @@ class Database:
         blender_render_engine: str = "CYCLES",
         blender_quality: str = "standard",
         enable_subtitles: bool = True,
+        reference_asset_ids: list[str] | None = None,
         fps: int = 30,
         source_url: str = "",
         source_upload_id: str = "",
@@ -367,13 +394,13 @@ class Database:
                 (id, title, paradigm, aspect_ratio, voice, language, voice_instruct,
                  cli_backend, model, reasoning_effort,
                  video_provider, video_model, video_resolution, native_audio_mode,
-                 blender_style, concept_image_source, image_model, blender_render_engine, blender_quality, enable_subtitles, fps,
+                 blender_style, concept_image_source, image_model, blender_render_engine, blender_quality, enable_subtitles, reference_asset_ids_json, fps,
                  source_url, source_upload_id, source_filename, downloader_plugin,
                  edit_goal_preset, color_grade_preset, enable_denoise, enable_stabilize, auto_remove_silence, edit_audio_mode, subtitle_style,
                  avatar_type, avatar_id, avatar_upload_id, avatar_upload_filename, avatar_create_prompt, avatar_gender, avatar_outfit,
                  dh_scene_template, dh_backdrop_mode, dh_scene_prompt, dh_framing, dh_render_engine, dh_quality, dh_speech_speed,
                  status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
                 """,
                 (
                     pid,
@@ -396,6 +423,7 @@ class Database:
                     blender_render_engine,
                     blender_quality,
                     1 if enable_subtitles else 0,
+                    json.dumps(list(reference_asset_ids or []), ensure_ascii=False),
                     int(fps or 30),
                     source_url,
                     source_upload_id,
@@ -493,6 +521,7 @@ class Database:
             "blender_render_engine",
             "blender_quality",
             "enable_subtitles",
+            "reference_asset_ids_json",
             "fps",
             "source_url",
             "source_upload_id",
@@ -532,6 +561,8 @@ class Database:
         for k, v in fields.items():
             if k == "draft_storyboard":
                 updates["draft_storyboard_json"] = json.dumps(v, ensure_ascii=False) if v is not None else ""
+            elif k == "reference_asset_ids":
+                updates["reference_asset_ids_json"] = json.dumps(list(v or []), ensure_ascii=False)
             elif k in allowed:
                 updates[k] = v
         if not updates:
@@ -593,6 +624,9 @@ class Database:
             "blender_render_engine": (row["blender_render_engine"] if "blender_render_engine" in keys else "") or "CYCLES",
             "blender_quality": (row["blender_quality"] if "blender_quality" in keys else "") or "standard",
             "enable_subtitles": bool(row["enable_subtitles"]) if "enable_subtitles" in keys else True,
+            "reference_asset_ids": json.loads(row["reference_asset_ids_json"] or "[]")
+            if "reference_asset_ids_json" in keys
+            else [],
             "fps": int(row["fps"]) if ("fps" in keys and row["fps"]) else (24 if row["paradigm"] in ("agent_orchestration", "digital_human") else 30),
             "source_url": (row["source_url"] if "source_url" in keys else "") or "",
             "source_upload_id": (row["source_upload_id"] if "source_upload_id" in keys else "") or "",
@@ -1068,3 +1102,205 @@ class Database:
             "masked_cookie": masked,
             "user_agent": str(cfg.get("user_agent") or ""),
         }
+
+    # --------------------------------------------------------- Unified Assets
+    @staticmethod
+    def _row_to_asset(row: sqlite3.Row) -> dict[str, Any]:
+        thumb_rel = row["thumb_relpath"] or ""
+        updated = row["updated_at"] or ""
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "category": row["category"],
+            "source": row["source"],
+            "status": row["status"],
+            "summary": row["summary"] or "",
+            "tags": json.loads(row["tags_json"] or "[]"),
+            "compatible_paradigms": json.loads(row["compatible_paradigms_json"] or "[]"),
+            "rig_profile": row["rig_profile"] or "",
+            "gender": row["gender"] or "",
+            "default_voice": row["default_voice"] or "",
+            "file_format": row["file_format"] or "",
+            "file_size_bytes": int(row["file_size_bytes"] or 0),
+            "source_project_id": row["source_project_id"] or "",
+            "node_id": row["node_id"] or "",
+            "has_thumb": bool(thumb_rel),
+            "thumb_url": f"/api/studio/assets/{row['id']}/thumb?v={updated}" if thumb_rel else None,
+            "meta": json.loads(row["meta_json"] or "{}"),
+            "error": row["error"] or "",
+            "created_at": row["created_at"],
+            "updated_at": updated,
+        }
+
+    def upsert_asset(
+        self,
+        asset_id: str,
+        *,
+        name: str,
+        category: str,
+        source: str = "builtin",
+        status: str = "ready",
+        summary: str = "",
+        tags: list[str] | None = None,
+        compatible_paradigms: list[str] | None = None,
+        rig_profile: str = "",
+        gender: str = "",
+        default_voice: str = "",
+        file_format: str = "",
+        file_size_bytes: int = 0,
+        source_project_id: str = "",
+        node_id: str = "",
+        thumb_relpath: str | None = None,
+        meta: dict[str, Any] | None = None,
+        error: str = "",
+    ) -> dict[str, Any]:
+        now = utc_now()
+        with self._lock:
+            existing = self._conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+            resolved_thumb = thumb_relpath if thumb_relpath is not None else (existing["thumb_relpath"] if existing else "")
+            resolved_created = existing["created_at"] if existing else now
+            resolved_tags = tags if tags is not None else (json.loads(existing["tags_json"] or "[]") if existing else [])
+            resolved_paradigms = (
+                compatible_paradigms
+                if compatible_paradigms is not None
+                else (json.loads(existing["compatible_paradigms_json"] or "[]") if existing else [])
+            )
+            resolved_meta = meta if meta is not None else (json.loads(existing["meta_json"] or "{}") if existing else {})
+            self._conn.execute(
+                """
+                INSERT INTO assets
+                (id, name, category, source, status, summary, tags_json, compatible_paradigms_json,
+                 rig_profile, gender, default_voice, file_format, file_size_bytes, source_project_id,
+                 node_id, thumb_relpath, meta_json, error, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    category = excluded.category,
+                    source = excluded.source,
+                    status = excluded.status,
+                    summary = CASE WHEN excluded.summary != '' THEN excluded.summary ELSE assets.summary END,
+                    tags_json = excluded.tags_json,
+                    compatible_paradigms_json = excluded.compatible_paradigms_json,
+                    rig_profile = CASE WHEN excluded.rig_profile != '' THEN excluded.rig_profile ELSE assets.rig_profile END,
+                    gender = CASE WHEN excluded.gender != '' THEN excluded.gender ELSE assets.gender END,
+                    default_voice = CASE WHEN excluded.default_voice != '' THEN excluded.default_voice ELSE assets.default_voice END,
+                    file_format = CASE WHEN excluded.file_format != '' THEN excluded.file_format ELSE assets.file_format END,
+                    file_size_bytes = CASE WHEN excluded.file_size_bytes > 0 THEN excluded.file_size_bytes ELSE assets.file_size_bytes END,
+                    source_project_id = CASE WHEN excluded.source_project_id != '' THEN excluded.source_project_id ELSE assets.source_project_id END,
+                    node_id = CASE WHEN excluded.node_id != '' THEN excluded.node_id ELSE assets.node_id END,
+                    thumb_relpath = CASE WHEN excluded.thumb_relpath != '' THEN excluded.thumb_relpath ELSE assets.thumb_relpath END,
+                    meta_json = excluded.meta_json,
+                    error = excluded.error,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    asset_id,
+                    (name or asset_id).strip()[:120],
+                    category,
+                    source,
+                    status,
+                    summary.strip()[:800],
+                    json.dumps(resolved_tags, ensure_ascii=False),
+                    json.dumps(resolved_paradigms, ensure_ascii=False),
+                    rig_profile,
+                    gender,
+                    default_voice,
+                    file_format,
+                    int(file_size_bytes or 0),
+                    source_project_id,
+                    node_id,
+                    resolved_thumb,
+                    json.dumps(resolved_meta, ensure_ascii=False),
+                    error[:1000],
+                    resolved_created,
+                    now,
+                ),
+            )
+            self._conn.commit()
+            return self.get_asset(asset_id)  # type: ignore[return-value]
+
+    def get_asset(self, asset_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+            return self._row_to_asset(row) if row else None
+
+    def list_assets(
+        self,
+        *,
+        category: str | None = None,
+        paradigm: str | None = None,
+        status: str | None = None,
+        q: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            clauses: list[str] = []
+            params: list[Any] = []
+            if category and category != "all":
+                clauses.append("category = ?")
+                params.append(category)
+            if status:
+                clauses.append("status = ?")
+                params.append(status)
+            where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+            rows = self._conn.execute(
+                f"SELECT * FROM assets{where} ORDER BY CASE source WHEN 'builtin' THEN 0 ELSE 1 END ASC, updated_at DESC LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+            items = [self._row_to_asset(r) for r in rows]
+            if paradigm:
+                items = [a for a in items if not a["compatible_paradigms"] or paradigm in a["compatible_paradigms"]]
+            if q and q.strip():
+                needle = q.strip().lower()
+                items = [
+                    a
+                    for a in items
+                    if needle in a["id"].lower()
+                    or needle in a["name"].lower()
+                    or needle in a["summary"].lower()
+                    or any(needle in str(t).lower() for t in a["tags"])
+                ]
+            return items
+
+    def update_asset(self, asset_id: str, **fields: Any) -> dict[str, Any] | None:
+        allowed = {
+            "name",
+            "category",
+            "status",
+            "summary",
+            "tags_json",
+            "compatible_paradigms_json",
+            "rig_profile",
+            "gender",
+            "default_voice",
+            "file_format",
+            "file_size_bytes",
+            "thumb_relpath",
+            "meta_json",
+            "error",
+        }
+        updates: dict[str, Any] = {}
+        for k, v in fields.items():
+            if k == "tags":
+                updates["tags_json"] = json.dumps(list(v or []), ensure_ascii=False)
+            elif k == "compatible_paradigms":
+                updates["compatible_paradigms_json"] = json.dumps(list(v or []), ensure_ascii=False)
+            elif k == "meta":
+                updates["meta_json"] = json.dumps(dict(v or {}), ensure_ascii=False)
+            elif k in allowed:
+                updates[k] = v
+        if not updates:
+            return self.get_asset(asset_id)
+        updates["updated_at"] = utc_now()
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        values = list(updates.values()) + [asset_id]
+        with self._lock:
+            self._conn.execute(f"UPDATE assets SET {set_clause} WHERE id = ?", values)
+            self._conn.commit()
+            return self.get_asset(asset_id)
+
+    def delete_asset(self, asset_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
+            self._conn.commit()
+            return cur.rowcount > 0

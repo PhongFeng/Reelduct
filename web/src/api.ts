@@ -106,6 +106,60 @@ export interface DigitalHumanAvatarInfo {
   created_at: string;
 }
 
+export type AssetCategory =
+  | "avatar"
+  | "character_3d"
+  | "studio_backdrop"
+  | "scene_3d"
+  | "prop"
+  | "hdri";
+
+export type AssetSource = "builtin" | "upload" | "extracted" | "ai_generated";
+export type AssetStatus = "ready" | "processing" | "failed";
+export type AssetImageSource = "auto" | "token_plan" | "codex_native";
+
+export interface AssetItem {
+  id: string;
+  name: string;
+  category: AssetCategory;
+  source: AssetSource;
+  status: AssetStatus;
+  summary: string;
+  tags: string[];
+  compatible_paradigms: string[];
+  rig_profile: string;
+  gender: string;
+  default_voice: string;
+  file_format: string;
+  file_size_bytes: number;
+  has_thumb: boolean;
+  thumb_url: string | null;
+  source_project_id: string;
+  node_id: string;
+  meta: Record<string, unknown>;
+  error: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectSceneObject {
+  name: string;
+  type: string;
+  collections: string[];
+  parent: string | null;
+  dims: number[];
+  vertices?: number;
+}
+
+export interface ProjectObjectsInspectResult {
+  ok: boolean;
+  project_id: string;
+  collections: string[];
+  armatures: string[];
+  objects: ProjectSceneObject[];
+  error?: string;
+}
+
 export interface NodeCapabilities {
   hostname: string;
   platform: string;
@@ -345,13 +399,14 @@ export interface ProjectSummary {
   avatar_create_prompt?: string;
   avatar_gender?: "female" | "male" | "neutral";
   avatar_outfit?: string;
-  dh_scene_template?: "tech_studio" | "warm_office" | "minimal_stage" | "custom";
+  dh_scene_template?: string;
   dh_backdrop_mode?: "ai_virtual_studio" | "full_3d";
   dh_scene_prompt?: string;
   dh_framing?: "half_body" | "close_up" | "dynamic_multicam";
   dh_render_engine?: "CYCLES" | "EEVEE";
   dh_quality?: "preview" | "standard" | "cinema";
   dh_speech_speed?: number;
+  reference_asset_ids?: string[];
   codex_thread_id: string | null;
   agy_conversation_id?: string | null;
   qoder_session_id?: string | null;
@@ -473,6 +528,7 @@ export interface StudioBootstrap {
   nodes: ComputeNode[];
   projects: ProjectSummary[];
   evolution_rules: EvolutionRule[];
+  assets?: AssetItem[];
 }
 
 export interface RunOptionsPayload {
@@ -513,13 +569,14 @@ export interface RunOptionsPayload {
   avatar_create_prompt?: string;
   avatar_gender?: "female" | "male" | "neutral";
   avatar_outfit?: string;
-  dh_scene_template?: "tech_studio" | "warm_office" | "minimal_stage" | "custom";
+  dh_scene_template?: string;
   dh_backdrop_mode?: "ai_virtual_studio" | "full_3d";
   dh_scene_prompt?: string;
   dh_framing?: "half_body" | "close_up" | "dynamic_multicam";
   dh_render_engine?: "CYCLES" | "EEVEE";
   dh_quality?: "preview" | "standard" | "cinema";
   dh_speech_speed?: number;
+  reference_asset_ids?: string[];
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -686,4 +743,95 @@ export const api = {
     }),
   deleteEvolutionRule: (ruleId: string) =>
     apiFetch<{ deleted: boolean }>(`/api/studio/evolution/${ruleId}`, { method: "DELETE" }),
+  listAssets: (params?: { category?: string; paradigm?: string; status?: string; q?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.category) sp.set("category", params.category);
+    if (params?.paradigm) sp.set("paradigm", params.paradigm);
+    if (params?.status) sp.set("status", params.status);
+    if (params?.q) sp.set("q", params.q);
+    const qs = sp.toString();
+    return apiFetch<{ assets: AssetItem[] }>(`/api/studio/assets${qs ? `?${qs}` : ""}`);
+  },
+  syncAssets: () =>
+    apiFetch<{ dispatched: boolean; job_id: string; node_id: string }>("/api/studio/assets/sync", {
+      method: "POST",
+    }),
+  uploadAsset: async (payload: {
+    file: File;
+    name?: string;
+    category: AssetCategory;
+    summary?: string;
+    tags?: string[];
+    default_voice?: string;
+    gender?: string;
+  }): Promise<{ asset: AssetItem; job_id: string }> => {
+    const form = new FormData();
+    form.append("file", payload.file);
+    form.append("name", payload.name || "");
+    form.append("category", payload.category);
+    form.append("summary", payload.summary || "");
+    form.append("tags_json", JSON.stringify(payload.tags || []));
+    form.append("default_voice", payload.default_voice || "");
+    form.append("gender", payload.gender || "female");
+    const res = await fetch("/api/studio/assets/upload", {
+      method: "POST",
+      credentials: "same-origin",
+      body: form,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = await res.json();
+        if (body?.detail) msg = String(body.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as { asset: AssetItem; job_id: string };
+  },
+  generateAsset: (payload: {
+    name: string;
+    category: AssetCategory;
+    prompt: string;
+    summary?: string;
+    tags?: string[];
+    image_source?: AssetImageSource;
+    image_model?: "qwen-image-3.0-pro" | "wan2.7-image-pro";
+    cli_backend?: string;
+    model?: string;
+    aspect_ratio?: string;
+  }) =>
+    apiFetch<{ asset: AssetItem; job_id: string }>("/api/studio/assets/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  inspectProjectObjects: (projectId: string) =>
+    apiFetch<ProjectObjectsInspectResult>(`/api/studio/assets/project-objects/${projectId}`),
+  extractAsset: (payload: {
+    project_id: string;
+    name: string;
+    category: AssetCategory;
+    scope: string;
+    object_names?: string[];
+    collection_name?: string;
+    summary?: string;
+    tags?: string[];
+  }) =>
+    apiFetch<{ asset: AssetItem; job_id: string }>("/api/studio/assets/extract", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateAsset: (
+    assetId: string,
+    payload: { name?: string; summary?: string; tags?: string[]; default_voice?: string }
+  ) =>
+    apiFetch<{ asset: AssetItem }>(`/api/studio/assets/${assetId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteAsset: (assetId: string) =>
+    apiFetch<{ deleted: boolean; asset_id: string }>(`/api/studio/assets/${assetId}`, {
+      method: "DELETE",
+    }),
 };

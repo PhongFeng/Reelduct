@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover - compatibility with mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[assignment]
 from mcp.types import ImageContent, TextContent
 
+from reelduct.agent.assets.asset_store import UnifiedAssetStore
 from reelduct.agent.engines.blender_orchestration.asset3d_client import ExternalAsset3DClient
 from reelduct.agent.engines.blender_orchestration.concept_image_client import ConceptImageClient
 from reelduct.agent.engines.blender_orchestration.polyhaven_client import PolyHavenClient
@@ -133,6 +134,13 @@ def create_blender_mcp_server(
     resolved_img_base = image_api_base_url or os.environ.get("REELDUCT_VIDEO_API_BASE_URL") or ""
     resolved_3d_prov = asset3d_provider or os.environ.get("REELDUCT_ASSET3D_PROVIDER") or ""
     resolved_3d_key = asset3d_api_key or os.environ.get("REELDUCT_ASSET3D_API_KEY") or ""
+    agent_home = Path(os.environ.get("REELDUCT_AGENT_HOME") or (Path.home() / "Reelduct")).expanduser()
+    asset_store = UnifiedAssetStore(
+        assets_dir=Path(os.environ.get("REELDUCT_ASSETS_DIR") or (agent_home / "assets")),
+        avatars_dir=Path(os.environ.get("REELDUCT_AVATARS_DIR") or (agent_home / "avatars")),
+        scenes_dir=Path(os.environ.get("REELDUCT_SCENES_DIR") or (agent_home / "scenes")),
+        hdri_dir=Path(os.environ.get("REELDUCT_HDRI_CACHE_DIR") or (agent_home / "cache" / "hdri")),
+    )
 
     rpc = BlenderRpcClient(sock)
     polyhaven = PolyHavenClient(resolved_ph_cache)
@@ -374,6 +382,68 @@ def create_blender_mcp_server(
         _emit_event("modeling", "blender", f"导入 3D 模型 · {Path(path).name}", f"集合={collection}", None)
         res = await rpc.call("import_asset", {"path": path, "collection": collection, "location": loc, "scale": scale})
         return json.dumps(res, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def blender_list_library_assets(category: str = "") -> str:
+        """List reusable Reelduct Asset Library items (avatars, 4K studio backdrops, 3D characters, 3D scenes, props, HDRIs) available on this compute node."""
+        cat = category.strip().lower()
+        items = asset_store.scan_all_assets()
+        if cat:
+            items = [it for it in items if str(it.get("category") or "").lower() == cat]
+        compact = [
+            {
+                "id": it["id"],
+                "name": it["name"],
+                "category": it["category"],
+                "source": it["source"],
+                "summary": it["summary"],
+                "tags": it["tags"],
+                "file_format": it["file_format"],
+                "rig_profile": it.get("rig_profile", ""),
+                "compatible_paradigms": it.get("compatible_paradigms", []),
+            }
+            for it in items
+        ]
+        _emit_event("modeling", "mcp", "查询统一资产库", f"分类={cat or '全部'} · 共 {len(compact)} 项可复用资产", None)
+        return json.dumps(compact, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def blender_load_library_asset(
+        asset_id: str,
+        location_json: str = "[0, 0, 0]",
+        rotation_z_deg: float = 0.0,
+        scale: float = 1.0,
+        collection_name: str = "",
+    ) -> str:
+        """Load a reusable asset from the Reelduct Asset Library directly into the active Blender 5.3 scene (supports .blend, .vrm, .glb, .fbx, 4K studio backdrop, and HDRI)."""
+        rec = asset_store.resolve_asset(asset_id)
+        if not rec:
+            raise FileNotFoundError(f"资产库中未找到 '{asset_id}'，可先调用 blender_list_library_assets 查看可用资产 ID。")
+        try:
+            loc = json.loads(location_json)
+        except Exception:
+            loc = [0.0, 0.0, 0.0]
+        _emit_event(
+            "modeling",
+            "blender",
+            f"加载资产库复用资产 · {rec['name']}",
+            f"id={rec['id']} · category={rec['category']} · format={rec['file_format']}",
+            0.44,
+        )
+        res = await rpc.call(
+            "load_library_asset",
+            {
+                "asset_id": rec["id"],
+                "category": rec["category"],
+                "path": rec["primary_path"],
+                "location": loc,
+                "rotation_z_deg": float(rotation_z_deg),
+                "scale": float(scale),
+                "collection_name": collection_name.strip(),
+            },
+            timeout=150.0,
+        )
+        return json.dumps({**res, "asset_name": rec["name"], "summary": rec["summary"]}, ensure_ascii=False, indent=2)
 
     @mcp.tool()
     async def blender_render_preview(

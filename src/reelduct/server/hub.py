@@ -11,6 +11,11 @@ from fastapi import WebSocket
 
 from reelduct import __version__
 from reelduct.core.protocol import (
+    AssetInspectProjectCommand,
+    AssetInspectProjectResultMessage,
+    AssetJobDispatchCommand,
+    AssetJobEventMessage,
+    AssetJobResultMessage,
     EvolutionSyncCommand,
     NodeHeartbeatMessage,
     NodeHelloMessage,
@@ -23,7 +28,7 @@ from reelduct.core.protocol import (
     RunStartedMessage,
     ServerWelcomeMessage,
 )
-from reelduct.server.db import Database, utc_now
+from reelduct.server.db import Database, new_id, utc_now
 
 logger = logging.getLogger("reelduct.hub")
 
@@ -43,6 +48,7 @@ class NodeHub:
         self._nodes: dict[str, ConnectedNode] = {}
         self._run_subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
         self._studio_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._inspect_futures: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._lock = asyncio.Lock()
 
     # ------------------------------------------------------ Browser SSE pubsub
@@ -335,6 +341,51 @@ class NodeHub:
             self._publish_run(msg.run_id, {"event": "done", "data": {"status": "cancelled", "error": msg.reason}})
             self.publish_studio("project.updated", {"project_id": msg.project_id, "status": "idle", "run_id": msg.run_id})
             await self.try_dispatch()
+            return
+
+        if msg_type == "asset.job.event":
+            msg = AssetJobEventMessage.model_validate(data)
+            existing = self.db.get_asset(msg.asset_id)
+            if existing:
+                meta = dict(existing.get("meta") or {})
+                meta["job_stage"] = msg.stage
+                meta["job_title"] = msg.title
+                meta["job_detail"] = msg.detail
+                if msg.progress is not None:
+                    meta["job_progress"] = msg.progress
+                self.db.update_asset(msg.asset_id, meta=meta)
+            self.publish_studio("asset.progress", msg.model_dump())
+            return
+
+        if msg_type == "asset.job.result":
+            msg = AssetJobResultMessage.model_validate(data)
+            if msg.status == "deleted":
+                self.db.delete_asset(msg.asset_id)
+                self.publish_studio("asset.deleted", {"asset_id": msg.asset_id})
+                return
+            existing = self.db.get_asset(msg.asset_id)
+            if existing:
+                am = dict(msg.asset_meta or {})
+                merged_meta = {**(existing.get("meta") or {}), **(am.get("meta") if isinstance(am.get("meta"), dict) else {})}
+                merged_meta["job_progress"] = 1.0 if msg.ok else merged_meta.get("job_progress", 0.0)
+                updates: dict[str, Any] = {
+                    "status": "ready" if msg.ok else "failed",
+                    "error": "" if msg.ok else (msg.error or "资产处理失败"),
+                    "meta": merged_meta,
+                }
+                for key in ("rig_profile", "file_format", "file_size_bytes", "summary", "gender", "default_voice"):
+                    if am.get(key):
+                        updates[key] = am[key]
+                updated = self.db.update_asset(msg.asset_id, **updates)
+                self.publish_studio("asset.updated", updated or {"id": msg.asset_id, "status": updates["status"]})
+            return
+
+        if msg_type == "asset.inspect_result":
+            msg = AssetInspectProjectResultMessage.model_validate(data)
+            fut = self._inspect_futures.pop(msg.request_id, None)
+            if fut and not fut.done():
+                fut.set_result(msg.model_dump())
+            return
 
     # ------------------------------------------------------------ Dispatching
     async def try_dispatch(self) -> bool:
@@ -438,3 +489,65 @@ class NodeHub:
                 await conn.websocket.send_text(raw)
             except Exception:
                 pass
+
+    def _pick_online_node(self) -> ConnectedNode | None:
+        if not self._nodes:
+            return None
+        for n in self._nodes.values():
+            if n.busy_run_id is None:
+                return n
+        return next(iter(self._nodes.values()), None)
+
+    async def dispatch_asset_job(
+        self,
+        *,
+        asset_id: str,
+        action: str,
+        category: str = "",
+        name: str = "",
+        params: dict[str, Any] | None = None,
+        include_video_creds: bool = False,
+    ) -> tuple[str, str]:
+        """Dispatch an asset library job over WSS to an online compute node. Returns (job_id, node_id)."""
+        conn = self._pick_online_node()
+        if conn is None:
+            raise RuntimeError("暂无在线算力节点，请确认 Mac mini Reelduct Agent 已上线后再试")
+        creds: dict[str, str] = {}
+        if include_video_creds:
+            vcfg = self.db.get_provider_setting("direct_video_api")
+            if str(vcfg.get("api_key") or "").strip():
+                creds["api_key"] = str(vcfg["api_key"]).strip()
+            if str(vcfg.get("base_url") or "").strip():
+                creds["base_url"] = str(vcfg["base_url"]).strip()
+        job_id = new_id("ajob")
+        cmd = AssetJobDispatchCommand(
+            job_id=job_id,
+            asset_id=asset_id,
+            action=action,  # type: ignore[arg-type]
+            category=category,
+            name=name,
+            params=params or {},
+            provider_credentials=creds,
+        )
+        await conn.websocket.send_text(cmd.model_dump_json())
+        return job_id, conn.node_id
+
+    async def inspect_project_objects(self, project_id: str, timeout_sec: float = 25.0) -> dict[str, Any]:
+        """Request Mac mini to inspect collections, armatures, and individual objects inside `scene.blend`."""
+        conn = self._pick_online_node()
+        if conn is None:
+            raise RuntimeError("暂无在线算力节点，无法读取 Blender 工程对象列表")
+        req_id = new_id("insp")
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._inspect_futures[req_id] = fut
+        cmd = AssetInspectProjectCommand(request_id=req_id, project_id=project_id)
+        try:
+            await conn.websocket.send_text(cmd.model_dump_json())
+            return await asyncio.wait_for(fut, timeout=timeout_sec)
+        except asyncio.TimeoutError as exc:
+            self._inspect_futures.pop(req_id, None)
+            raise TimeoutError("读取 Mac mini 3D 工程对象列表超时，请稍后重试") from exc
+        except Exception:
+            self._inspect_futures.pop(req_id, None)
+            raise

@@ -482,6 +482,7 @@ class DigitalHumanEngine(VideoEngine):
             mcp_env: dict[str, str] = {
                 "REELDUCT_TTS_URL": self.config.tts_url,
                 "REELDUCT_AGENT_HOME": str(self.config.agent_home),
+                "REELDUCT_ASSETS_DIR": str(self.config.assets_dir),
                 "REELDUCT_GNM_CACHE_DIR": str(self.config.gnm_cache_dir),
                 "REELDUCT_AVATARS_DIR": str(self.config.avatars_dir),
                 "REELDUCT_SCENES_DIR": str(self.config.scenes_dir),
@@ -562,7 +563,7 @@ class DigitalHumanEngine(VideoEngine):
                     await rpc.call(
                         "dh_setup_virtual_studio",
                         {
-                            "template": opts.dh_scene_template if opts.dh_scene_template != "custom" else "tech_studio",
+                            "template": opts.dh_scene_template if opts.dh_scene_template in ("tech_studio", "warm_office", "minimal_stage") else "tech_studio",
                             "backdrop_image_path": str(bg_p),
                             "hdri_dir": str(self.config.hdri_cache_dir),
                             "render_engine": opts.dh_render_engine,

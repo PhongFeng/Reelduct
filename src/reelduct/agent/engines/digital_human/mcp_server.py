@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover - compatibility with mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[assignment]
 from mcp.types import ImageContent, TextContent
 
+from reelduct.agent.assets.asset_store import UnifiedAssetStore
 from reelduct.agent.engines.blender_orchestration.concept_image_client import ConceptImageClient
 from reelduct.agent.engines.blender_orchestration.mcp_server import BlenderRpcClient
 from reelduct.agent.engines.blender_orchestration.video_composer import compose_blender_video
@@ -170,6 +171,7 @@ def create_digital_human_mcp_server(
     resolved_gnm = gnm_cache_dir or Path(os.environ.get("REELDUCT_GNM_CACHE_DIR") or (agent_home / "cache" / "gnm"))
     resolved_avatars = avatars_dir or Path(os.environ.get("REELDUCT_AVATARS_DIR") or (agent_home / "avatars"))
     resolved_scenes = scenes_dir or Path(os.environ.get("REELDUCT_SCENES_DIR") or (agent_home / "scenes"))
+    resolved_assets = Path(os.environ.get("REELDUCT_ASSETS_DIR") or (agent_home / "assets"))
     resolved_hdri = Path(os.environ.get("REELDUCT_HDRI_CACHE_DIR") or (agent_home / "cache" / "hdri"))
     resolved_vrm = Path(os.environ.get("REELDUCT_VRM_CACHE_DIR") or (agent_home / "cache" / "vrm"))
     video_api_key = os.environ.get("REELDUCT_VIDEO_API_KEY", "").strip()
@@ -177,6 +179,12 @@ def create_digital_human_mcp_server(
 
     rpc = BlenderRpcClient(sock)
     store = AvatarStore(resolved_avatars, resolved_scenes)
+    unified_store = UnifiedAssetStore(
+        assets_dir=resolved_assets,
+        avatars_dir=resolved_avatars,
+        scenes_dir=resolved_scenes,
+        hdri_dir=resolved_hdri,
+    )
 
     def _emit_event(stage: str, kind: str, title: str, detail: str, progress: float | None = None) -> None:
         rec = {
@@ -321,6 +329,12 @@ def create_digital_human_mcp_server(
             except Exception:
                 bg_path = None
 
+        if bg_path is None:
+            rec = unified_store.resolve_asset(template)
+            if rec and rec.get("category") == "studio_backdrop":
+                cand_bg = Path(str(rec.get("primary_path") or ""))
+                if cand_bg.is_file():
+                    bg_path = cand_bg
         if bg_path is None:
             bg_path = store.get_scene_backdrop(template) or store.get_scene_backdrop("tech_studio")
 

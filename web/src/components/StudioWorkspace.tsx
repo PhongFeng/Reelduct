@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Boxes,
   Check,
   CheckCircle2,
   Code2,
@@ -10,9 +11,12 @@ import {
   Globe,
   KeyRound,
   Link2,
+  Loader2,
+  PackagePlus,
   Play,
   Plus,
   Save,
+  Search,
   Send,
   ShieldCheck,
   SlidersHorizontal,
@@ -25,9 +29,12 @@ import {
   api,
   type AspectRatioSpec,
   type Artifact,
+  type AssetCategory,
+  type AssetItem,
   type ComputeNode,
   type NativeVideoModelSpec,
   type ProjectDetail,
+  type ProjectObjectsInspectResult,
   type ProjectSummary,
   type RunEvent,
   type RunOptionsPayload,
@@ -36,6 +43,11 @@ import {
   type VideoApiConfig,
   type VoicePreset,
 } from "../api";
+import {
+  AssetPickerModal,
+  assetThumbSrc,
+  renderCategoryIcon,
+} from "./AssetPickerModal";
 import { LiveEventStream } from "./LiveEventStream";
 
 interface Props {
@@ -47,6 +59,11 @@ interface Props {
   nativeVideoModels: NativeVideoModelSpec[];
   videoApiConfig?: VideoApiConfig;
   nodes: ComputeNode[];
+  assets: AssetItem[];
+  pendingAssetToUse?: AssetItem | null;
+  onConsumePendingAsset?: () => void;
+  onOpenAssetLibrary: (launch?: { action?: "upload" | "generate"; category?: AssetCategory }) => void;
+  onRefreshAssets: () => Promise<void>;
   onOpenNodeDrawer: () => void;
   onRefreshProjects: () => Promise<void>;
 }
@@ -285,6 +302,11 @@ export const StudioWorkspace: React.FC<Props> = ({
   nativeVideoModels,
   videoApiConfig,
   nodes,
+  assets,
+  pendingAssetToUse,
+  onConsumePendingAsset,
+  onOpenAssetLibrary,
+  onRefreshAssets,
   onOpenNodeDrawer,
   onRefreshProjects,
 }) => {
@@ -326,6 +348,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [blenderQuality, setBlenderQuality] = useState<"preview" | "standard" | "cinema">("standard");
   const [blenderFps, setBlenderFps] = useState<number>(24);
   const [enableSubtitles, setEnableSubtitles] = useState<boolean>(true);
+  const [referenceAssetIds, setReferenceAssetIds] = useState<string[]>([]);
 
   // Video Editing & Enhancement state (URL via pluggable Ghost-Downloader-3 OR local upload)
   const [sourceMode, setSourceMode] = useState<"url" | "upload">("url");
@@ -357,7 +380,7 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarGender, setAvatarGender] = useState<"female" | "male" | "neutral">("female");
   const [avatarOutfit, setAvatarOutfit] = useState("smart_casual");
-  const [dhSceneTemplate, setDhSceneTemplate] = useState<"tech_studio" | "warm_office" | "minimal_stage" | "custom">("tech_studio");
+  const [dhSceneTemplate, setDhSceneTemplate] = useState<string>("tech_studio");
   const [dhScenePrompt, setDhScenePrompt] = useState("");
   const [dhFraming, setDhFraming] = useState<"half_body" | "close_up" | "dynamic_multicam">("half_body");
   const [dhRenderEngine, setDhRenderEngine] = useState<"CYCLES" | "EEVEE">("EEVEE");
@@ -365,8 +388,23 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [dhFps, setDhFps] = useState<number>(24);
   const [dhSpeechSpeed, setDhSpeechSpeed] = useState<number>(1.0);
 
-  // Parameter Settings Modal state (keeps center pane clean & spacious)
+  // Parameter Settings Modal & Visual Asset Picker state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<null | "dh_avatar" | "dh_studio" | "orch_refs">(null);
+
+  // Extract 3D Asset from Project Modal state
+  const [showExtractModal, setShowExtractModal] = useState(false);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectResult, setInspectResult] = useState<ProjectObjectsInspectResult | null>(null);
+  const [inspectError, setInspectError] = useState("");
+  const [extractName, setExtractName] = useState("");
+  const [extractCategory, setExtractCategory] = useState<"character_3d" | "scene_3d" | "prop">("character_3d");
+  const [extractScope, setExtractScope] = useState<"characters" | "environment" | "all" | "objects">("characters");
+  const [extractSelectedObjects, setExtractSelectedObjects] = useState<string[]>([]);
+  const [extractObjFilter, setExtractObjFilter] = useState("");
+  const [extractSummary, setExtractSummary] = useState("");
+  const [extractSubmitting, setExtractSubmitting] = useState(false);
+  const [extractSuccessMsg, setExtractSuccessMsg] = useState("");
 
   useEffect(() => {
     if (!showSettingsModal) return;
@@ -436,6 +474,28 @@ export const StudioWorkspace: React.FC<Props> = ({
     videoApiConfig?.configured || nodes.some((n) => n.online && n.capabilities?.direct_video_api_configured)
   );
 
+  // Consume one-click "Use this asset in Studio" handoff from Asset Library
+  useEffect(() => {
+    if (!pendingAssetToUse) return;
+    setSelectedId(null);
+    setDetail(null);
+    setLiveEvents([]);
+    setDraftDoc(null);
+    setEditingScript(false);
+    setError("");
+    if (pendingAssetToUse.category === "avatar") {
+      setAvatarType("vrm_virtual");
+      setAvatarId(pendingAssetToUse.id);
+      if (pendingAssetToUse.default_voice) setVoice(pendingAssetToUse.default_voice);
+    } else if (pendingAssetToUse.category === "studio_backdrop") {
+      setDhSceneTemplate(pendingAssetToUse.id);
+    } else {
+      setReferenceAssetIds([pendingAssetToUse.id]);
+    }
+    setMobilePane("chat");
+    onConsumePendingAsset?.();
+  }, [pendingAssetToUse, onConsumePendingAsset]);
+
   // Keep left-rail selection strictly isolated to the currently active paradigm
   useEffect(() => {
     if (
@@ -483,6 +543,9 @@ export const StudioWorkspace: React.FC<Props> = ({
         if (data.project.blender_quality) setBlenderQuality(data.project.blender_quality);
         if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
         if (data.project.fps) setBlenderFps(data.project.fps);
+        setReferenceAssetIds(
+          Array.isArray(data.project.reference_asset_ids) ? data.project.reference_asset_ids : []
+        );
       } else if (data.project.paradigm === "video_editing") {
         setCliBackend(data.project.cli_backend || "codex");
         setModel(data.project.model || "");
@@ -656,6 +719,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         blender_render_engine: blenderRenderEngine,
         blender_quality: blenderQuality,
         enable_subtitles: enableSubtitles,
+        reference_asset_ids: referenceAssetIds,
       };
     }
     if (isEditing) {
@@ -966,6 +1030,63 @@ export const StudioWorkspace: React.FC<Props> = ({
     await onRefreshProjects();
   };
 
+  const openExtractModal = async () => {
+    if (!detail) return;
+    setShowExtractModal(true);
+    setInspectLoading(true);
+    setInspectResult(null);
+    setInspectError("");
+    setExtractSuccessMsg("");
+    setExtractSelectedObjects([]);
+    setExtractObjFilter("");
+    setExtractScope("characters");
+    setExtractCategory("character_3d");
+    setExtractName(`${detail.project.title.slice(0, 18)} · 3D 角色`);
+    setExtractSummary(`提取自 3D 项目「${detail.project.title.slice(0, 28)}」`);
+    try {
+      const res = await api.inspectProjectObjects(detail.project.id);
+      setInspectResult(res);
+    } catch (err) {
+      setInspectError(err instanceof Error ? err.message : "读取 scene.blend 对象树失败");
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  const toggleExtractObject = (objName: string) => {
+    setExtractScope("objects");
+    setExtractSelectedObjects((prev) =>
+      prev.includes(objName) ? prev.filter((x) => x !== objName) : [...prev, objName]
+    );
+  };
+
+  const handleExtractSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail || !extractName.trim() || extractSubmitting) return;
+    if (extractScope === "objects" && extractSelectedObjects.length === 0) {
+      setInspectError("请至少勾选 1 个 Blender 对象，或切换为快速提取范围。");
+      return;
+    }
+    setInspectError("");
+    setExtractSubmitting(true);
+    try {
+      await api.extractAsset({
+        project_id: detail.project.id,
+        name: extractName.trim(),
+        category: extractCategory,
+        scope: extractScope,
+        object_names: extractScope === "objects" ? extractSelectedObjects : [],
+        summary: extractSummary.trim(),
+      });
+      setExtractSuccessMsg("已派发至 Mac mini 提取并渲染封面缩略图，可前往「资产库」实时查看！");
+      void onRefreshAssets();
+    } catch (err) {
+      setInspectError(err instanceof Error ? err.message : "提取资产失败");
+    } finally {
+      setExtractSubmitting(false);
+    }
+  };
+
   const statusMeta = detail
     ? PROJECT_STATUS_META[detail.project.status] || PROJECT_STATUS_META.idle
     : null;
@@ -1123,11 +1244,16 @@ export const StudioWorkspace: React.FC<Props> = ({
 
           {/* Compact Single-Row Parameter Summary Bar -> opens Settings Modal */}
           {(() => {
+            const selectedAvatarAsset = assets.find((a) => a.id === avatarId);
+            const selectedStudioAsset = assets.find((a) => a.id === dhSceneTemplate);
             const virtualAvatarName =
               avatarType === "custom_upload"
                 ? avatarUploadFilename || "自定义模型"
-                : nodeAvatars.find((a) => a.id === avatarId)?.name ||
+                : selectedAvatarAsset?.name ||
+                  nodeAvatars.find((a) => a.id === avatarId)?.name ||
                   (avatarId === "vroid_ren" ? "晴川莲" : avatarId === "vroid_seed" ? "小芽" : "星野樱");
+            const studioDisplayName =
+              selectedStudioAsset?.name || SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate;
             const activeModelShort = model || resolvedDefaultModel || "默认模型";
             const summaryChips: Array<{ k: string; v: string }> = isNative
               ? [
@@ -1143,6 +1269,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                   { k: "引擎", v: blenderRenderEngine },
                   { k: "画质", v: QUALITY_LABELS[blenderQuality] || blenderQuality },
                   { k: "比例", v: aspectRatio },
+                  ...(referenceAssetIds.length > 0
+                    ? [{ k: "复用资产", v: `${referenceAssetIds.length} 项` }]
+                    : []),
                   { k: "音色", v: voice },
                 ]
               : isEditing
@@ -1156,7 +1285,7 @@ export const StudioWorkspace: React.FC<Props> = ({
               : isDigitalHuman
               ? [
                   { k: "虚拟人", v: virtualAvatarName },
-                  { k: "影棚", v: SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate },
+                  { k: "影棚", v: studioDisplayName },
                   { k: "引擎", v: dhRenderEngine },
                   { k: "景别", v: FRAMING_LABELS[dhFraming] || dhFraming },
                   { k: "比例", v: aspectRatio },
@@ -1645,7 +1774,19 @@ export const StudioWorkspace: React.FC<Props> = ({
               )}
             </div>
             {detail && selectedArtifact && (
-              <div style={{ display: "flex", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {isOrchestration && (
+                  <button
+                    className="btn"
+                    style={{ padding: "5px 10px", fontSize: 12 }}
+                    disabled={!hasOnlineNode}
+                    title="从本项目 scene.blend 提取 3D 角色、道具或场景到统一资产库"
+                    onClick={() => void openExtractModal()}
+                  >
+                    <PackagePlus size={13} />
+                    提取 3D 资产
+                  </button>
+                )}
                 <button
                   className={`btn ${detail.project.published ? "btn-primary" : ""}`}
                   style={{ padding: "5px 10px", fontSize: 12 }}
@@ -2633,6 +2774,47 @@ export const StudioWorkspace: React.FC<Props> = ({
                       <option value={30}>30 fps (流畅)</option>
                     </select>
                   </label>
+                  <div className="form-label settings-full">
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span>复用资产库 3D / 影棚 / HDRI 资产（导演将直接加载，免从零建模）</span>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: "4px 10px", fontSize: 12 }}
+                        onClick={() => setPickerTarget("orch_refs")}
+                      >
+                        <Boxes size={13} />
+                        从资产库挑选 ({referenceAssetIds.length})
+                      </button>
+                    </div>
+                    {referenceAssetIds.length > 0 ? (
+                      <div className="ref-asset-chips">
+                        {referenceAssetIds.map((rid) => {
+                          const found = assets.find((a) => a.id === rid);
+                          const thumb = found ? assetThumbSrc(found) : null;
+                          return (
+                            <span key={rid} className="ref-asset-chip">
+                              {thumb && <img src={thumb} alt={found?.name || rid} />}
+                              <span>{found?.name || rid}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReferenceAssetIds((prev) => prev.filter((x) => x !== rid))
+                                }
+                                title="移除引用"
+                              >
+                                <X size={11} />
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 11.5, color: "var(--muted)" }}>
+                        未指定复用资产，Blender 导演将按分镜蓝图从零程序化建模。
+                      </div>
+                    )}
+                  </div>
                   <label className="form-label settings-full">
                     旁白音色
                     <select className="select" value={voice} onChange={(e) => setVoice(e.target.value)}>
@@ -2924,51 +3106,79 @@ export const StudioWorkspace: React.FC<Props> = ({
                       </div>
                     </div>
                   ) : (
-                    <label className="form-label">
-                      虚拟主播角色
-                      <select
-                        className="select"
-                        value={avatarId}
-                        onChange={(e) => {
-                          setAvatarId(e.target.value);
-                          const found = nodeAvatars.find((a) => a.id === e.target.value);
-                          if (found) {
-                            setAvatarGender(found.gender);
-                            setAvatarOutfit(found.outfit);
-                            if (found.default_voice) setVoice(found.default_voice);
-                          }
-                        }}
-                      >
-                        {nodeAvatars
-                          .filter((av) => av.avatar_type === "vrm_virtual" || av.avatar_type === "custom_upload" || av.id.startsWith("vroid_"))
-                          .map((av) => (
-                            <option key={av.id} value={av.id}>
-                              {av.name} ({av.id})
-                            </option>
-                          ))}
-                        {!nodeAvatars.some((a) => a.id === "vroid_sakura") && (
-                          <option value="vroid_sakura">星野樱 (vroid_sakura)</option>
-                        )}
-                      </select>
-                    </label>
+                    (() => {
+                      const curAvatar = assets.find((a) => a.id === avatarId);
+                      const curThumb = curAvatar ? assetThumbSrc(curAvatar) : null;
+                      const curName =
+                        curAvatar?.name ||
+                        nodeAvatars.find((a) => a.id === avatarId)?.name ||
+                        avatarId;
+                      return (
+                        <div className="form-label settings-full">
+                          虚拟主播角色（可视化资产卡片）
+                          <div className="asset-visual-picker-card">
+                            <div className="asset-visual-picker-thumb square">
+                              {curThumb ? (
+                                <img src={curThumb} alt={curName} />
+                              ) : (
+                                renderCategoryIcon("avatar", 22)
+                              )}
+                            </div>
+                            <div className="asset-visual-picker-info">
+                              <strong>{curName}</strong>
+                              <span>{curAvatar?.summary || `资产 ID: ${avatarId}`}</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: "6px 11px", fontSize: 12, flexShrink: 0 }}
+                              onClick={() => setPickerTarget("dh_avatar")}
+                            >
+                              <Boxes size={13} />
+                              可视化挑选
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()
                   )}
-                  <label className="form-label">
-                    演播影棚 (4K 实景虚化)
-                    <select
-                      className="select"
-                      value={dhSceneTemplate}
-                      onChange={(e) =>
-                        setDhSceneTemplate(
-                          e.target.value as "tech_studio" | "warm_office" | "minimal_stage" | "custom"
-                        )
-                      }
-                    >
-                      <option value="tech_studio">旗舰科技演播室 (4K 虚化)</option>
-                      <option value="warm_office">温暖书房影棚 (4K 虚化)</option>
-                      <option value="minimal_stage">极简发布会舞台 (4K 虚化)</option>
-                      <option value="custom">AI 定制实景摄影棚</option>
-                    </select>
-                  </label>
+                  {(() => {
+                    const curStudio = assets.find((a) => a.id === dhSceneTemplate);
+                    const curStudioThumb = curStudio ? assetThumbSrc(curStudio) : null;
+                    const curStudioName =
+                      curStudio?.name || SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate;
+                    return (
+                      <div className="form-label settings-full">
+                        演播影棚（4K 实景虚化摄影棚）
+                        <div className="asset-visual-picker-card">
+                          <div className="asset-visual-picker-thumb wide">
+                            {curStudioThumb ? (
+                              <img src={curStudioThumb} alt={curStudioName} />
+                            ) : (
+                              renderCategoryIcon("studio_backdrop", 22)
+                            )}
+                          </div>
+                          <div className="asset-visual-picker-info">
+                            <strong>{curStudioName}</strong>
+                            <span>
+                              {dhSceneTemplate === "custom"
+                                ? "运行时按下方描述即时生成 4K 虚化影棚"
+                                : curStudio?.summary || "4K 实景虚化虚拟制片摄影棚"}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: "6px 11px", fontSize: 12, flexShrink: 0 }}
+                            onClick={() => setPickerTarget("dh_studio")}
+                          >
+                            <Boxes size={13} />
+                            挑选影棚
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <label className="form-label">
                     景别运镜
                     <select
@@ -3228,6 +3438,321 @@ export const StudioWorkspace: React.FC<Props> = ({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Visual Asset Picker Modal (Avatars / 4K Studios / Multi-Asset 3D References) */}
+      {pickerTarget === "dh_avatar" && (
+        <AssetPickerModal
+          title="可视化挑选虚拟主播"
+          subtitle="所有 VRoid 预置与自定义上传角色均支持跨影棚永久复用"
+          assets={assets}
+          allowedCategories={["avatar"]}
+          mode="single"
+          selectedIds={[avatarId]}
+          onConfirm={(ids) => {
+            const chosen = ids[0];
+            if (!chosen) return;
+            setAvatarType("vrm_virtual");
+            setAvatarId(chosen);
+            const found = assets.find((a) => a.id === chosen);
+            if (found?.default_voice) setVoice(found.default_voice);
+            if (found?.gender === "male" || found?.gender === "female" || found?.gender === "neutral") {
+              setAvatarGender(found.gender);
+            }
+          }}
+          onOpenAssetLibrary={(launch) => {
+            setShowSettingsModal(false);
+            onOpenAssetLibrary(launch);
+          }}
+          onClose={() => setPickerTarget(null)}
+        />
+      )}
+
+      {pickerTarget === "dh_studio" && (
+        <AssetPickerModal
+          title="挑选 4K 实景虚化演播影棚"
+          subtitle="可直接选用预置/AI 制作/上传的 4K 影棚，或选择运行时临时 AI 定制"
+          assets={assets}
+          allowedCategories={["studio_backdrop"]}
+          mode="single"
+          selectedIds={[dhSceneTemplate]}
+          allowCustomOption={{
+            id: "custom",
+            name: "AI 临时定制 4K 摄影棚",
+            summary: "不入库，按提示词在本次制片时即时生成",
+          }}
+          onConfirm={(ids) => {
+            if (ids[0]) setDhSceneTemplate(ids[0]);
+          }}
+          onOpenAssetLibrary={(launch) => {
+            setShowSettingsModal(false);
+            onOpenAssetLibrary(launch);
+          }}
+          onClose={() => setPickerTarget(null)}
+        />
+      )}
+
+      {pickerTarget === "orch_refs" && (
+        <AssetPickerModal
+          title="从资产库挑选 3D 复用资产"
+          subtitle="勾选角色、虚拟主播、场景、道具、4K 影棚或 HDRI；Blender 导演将直接调用 blender_load_library_asset 载入复用"
+          assets={assets}
+          allowedCategories={["character_3d", "avatar", "scene_3d", "prop", "studio_backdrop", "hdri"]}
+          mode="multi"
+          selectedIds={referenceAssetIds}
+          onConfirm={(ids) => setReferenceAssetIds(ids)}
+          onOpenAssetLibrary={(launch) => {
+            setShowSettingsModal(false);
+            onOpenAssetLibrary(launch);
+          }}
+          onClose={() => setPickerTarget(null)}
+        />
+      )}
+
+      {/* Extract 3D Asset from Blender Project Modal (Supports Scopes + Individual Object Checkboxes) */}
+      {showExtractModal && detail && (
+        <div className="modal-backdrop" onClick={() => setShowExtractModal(false)}>
+          <form
+            className="modal-card modal-settings modal-wide"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleExtractSubmit}
+          >
+            <div className="modal-settings-head">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <PackagePlus size={16} color="var(--accent)" />
+                <strong style={{ fontSize: 15 }}>从 3D 工程提取资产入库</strong>
+                <span className="badge">{detail.project.id}</span>
+              </div>
+              <button type="button" className="btn btn-ghost" onClick={() => setShowExtractModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="modal-settings-body">
+              {inspectError && (
+                <div className="error-banner" style={{ marginBottom: 12 }}>
+                  {inspectError}
+                </div>
+              )}
+              {extractSuccessMsg && (
+                <div className="asset-notice-banner" style={{ marginBottom: 12 }}>
+                  <span>{extractSuccessMsg}</span>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ padding: "4px 10px", fontSize: 12 }}
+                    onClick={() => {
+                      setShowExtractModal(false);
+                      onOpenAssetLibrary();
+                    }}
+                  >
+                    前往资产库查看
+                  </button>
+                </div>
+              )}
+
+              <div className="settings-grid">
+                <label className="form-label">
+                  入库资产名称
+                  <input
+                    className="input"
+                    required
+                    value={extractName}
+                    onChange={(e) => setExtractName(e.target.value)}
+                  />
+                </label>
+                <label className="form-label">
+                  资产分类
+                  <select
+                    className="select"
+                    value={extractCategory}
+                    onChange={(e) =>
+                      setExtractCategory(e.target.value as "character_3d" | "scene_3d" | "prop")
+                    }
+                  >
+                    <option value="character_3d">3D 角色 (character_3d)</option>
+                    <option value="prop">道具模型 (prop)</option>
+                    <option value="scene_3d">3D 场景 (scene_3d)</option>
+                  </select>
+                </label>
+                <label className="form-label settings-full">
+                  资产简介（可选）
+                  <input
+                    className="input"
+                    value={extractSummary}
+                    onChange={(e) => setExtractSummary(e.target.value)}
+                  />
+                </label>
+
+                <div className="form-label settings-full">
+                  提取范围（支持一键快捷范围，或按单个对象名精确勾选）
+                  <div className="asset-filter-pills" style={{ marginTop: 4 }}>
+                    <button
+                      type="button"
+                      className={`filter-pill ${extractScope === "characters" ? "active" : ""}`}
+                      onClick={() => {
+                        setExtractScope("characters");
+                        setExtractCategory("character_3d");
+                      }}
+                    >
+                      角色与骨骼 (characters)
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-pill ${extractScope === "environment" ? "active" : ""}`}
+                      onClick={() => {
+                        setExtractScope("environment");
+                        setExtractCategory("scene_3d");
+                      }}
+                    >
+                      场景环境 (environment)
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-pill ${extractScope === "all" ? "active" : ""}`}
+                      onClick={() => {
+                        setExtractScope("all");
+                        setExtractCategory("scene_3d");
+                      }}
+                    >
+                      完整场景 (all)
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-pill ${extractScope === "objects" ? "active" : ""}`}
+                      onClick={() => setExtractScope("objects")}
+                    >
+                      按对象名勾选 ({extractSelectedObjects.length})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-label settings-full">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span>
+                      工程对象树（<code>scene.blend</code>
+                      {inspectResult
+                        ? ` · 共 ${inspectResult.objects.length} 个对象 · ${inspectResult.armatures.length} 个骨骼`
+                        : ""}
+                      ）
+                    </span>
+                    {inspectResult && inspectResult.objects.length > 0 && (
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          style={{ padding: "2px 6px", fontSize: 11.5 }}
+                          onClick={() => {
+                            setExtractScope("objects");
+                            const q = extractObjFilter.trim().toLowerCase();
+                            const visible = inspectResult.objects
+                              .filter((o) => !q || o.name.toLowerCase().includes(q))
+                              .map((o) => o.name);
+                            setExtractSelectedObjects(visible);
+                          }}
+                        >
+                          全选可见
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          style={{ padding: "2px 6px", fontSize: 11.5 }}
+                          onClick={() => setExtractSelectedObjects([])}
+                        >
+                          清空
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {inspectLoading ? (
+                    <div className="object-checklist-empty">
+                      <Loader2 size={18} className="spin" color="var(--accent)" />
+                      <span>正在读取 Mac mini 工程 scene.blend 中的对象与骨骼列表...</span>
+                    </div>
+                  ) : inspectResult && inspectResult.objects.length > 0 ? (
+                    <>
+                      <div className="asset-search-wrap" style={{ marginTop: 4 }}>
+                        <Search size={13} color="var(--muted)" />
+                        <input
+                          className="asset-search-input"
+                          placeholder="按对象名或集合名过滤（点击任意对象即进入精确勾选模式，自动连带父子骨骼链）..."
+                          value={extractObjFilter}
+                          onChange={(e) => setExtractObjFilter(e.target.value)}
+                        />
+                      </div>
+                      <div className="object-checklist">
+                        {inspectResult.objects
+                          .filter((o) => {
+                            const q = extractObjFilter.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              o.name.toLowerCase().includes(q) ||
+                              (o.collections || []).some((c) => c.toLowerCase().includes(q))
+                            );
+                          })
+                          .map((obj) => {
+                            const checked = extractSelectedObjects.includes(obj.name);
+                            return (
+                              <label
+                                key={obj.name}
+                                className={`object-check-row ${checked ? "checked" : ""}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleExtractObject(obj.name)}
+                                />
+                                <span className={`badge ${obj.type === "ARMATURE" ? "badge-accent" : ""}`} style={{ fontSize: 10, padding: "1px 5px" }}>
+                                  {obj.type}
+                                </span>
+                                <span className="object-check-name">{obj.name}</span>
+                                {obj.collections && obj.collections.length > 0 && (
+                                  <span className="object-check-meta">{obj.collections[0]}</span>
+                                )}
+                                {obj.dims && obj.dims.length === 3 && (
+                                  <span className="object-check-meta">
+                                    {obj.dims.map((d) => d.toFixed(2)).join("×")}m
+                                  </span>
+                                )}
+                              </label>
+                            );
+                          })}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="object-checklist-empty">
+                      未读取到对象明细（仍可使用上方「角色与骨骼 / 场景环境 / 完整场景」快捷范围提取）。
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="modal-settings-foot">
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                提取时会自动打包贴图、归零落地，并用 Blender 5.3 自动渲染资产封面图。
+              </span>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button type="button" className="btn" onClick={() => setShowExtractModal(false)}>
+                  关闭
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={
+                    extractSubmitting ||
+                    !extractName.trim() ||
+                    (extractScope === "objects" && extractSelectedObjects.length === 0)
+                  }
+                >
+                  <PackagePlus size={14} />
+                  {extractSubmitting ? "派发提取中..." : "提取并入库"}
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
       )}
     </div>

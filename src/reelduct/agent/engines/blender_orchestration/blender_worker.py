@@ -100,6 +100,8 @@ class BlenderWorkerServer:
                 return {"ok": True, "result": self._load_snapshot(str(params.get("name") or "latest"))}
             if method == "import_asset":
                 return {"ok": True, "result": self._import_asset(params)}
+            if method == "load_library_asset":
+                return {"ok": True, "result": self._load_library_asset(params)}
             if method == "render_preview":
                 return {"ok": True, "result": self._render_preview(params)}
             if method == "render_contact_sheet":
@@ -293,6 +295,133 @@ class BlenderWorkerServer:
                     obj.scale = (float(scale[0]), float(scale[1]), float(scale[2]))
                 roots.append(n)
         return {"imported_objects": new_names, "root_objects": roots, "collection": col_name}
+
+    def _load_library_asset(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Load a reusable Reelduct Asset Library item (.blend/.vrm/.glb/.fbx/.exr/.hdr/.png/.jpg) into the live scene."""
+        import math
+
+        path = Path(str(params.get("path") or "")).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"Library asset file not found: {path}")
+        category = str(params.get("category") or "prop").strip()
+        asset_id = str(params.get("asset_id") or path.stem).strip()
+        loc = params.get("location") or [0.0, 0.0, 0.0]
+        if not isinstance(loc, list) or len(loc) < 3:
+            loc = [0.0, 0.0, 0.0]
+        rot_z = float(params.get("rotation_z_deg") or 0.0)
+        scale_val = params.get("scale", 1.0)
+        strength = float(params.get("strength") or 0.95)
+        default_col = {
+            "avatar": "COL_Characters",
+            "character_3d": "COL_Characters",
+            "scene_3d": "COL_Environment",
+            "studio_backdrop": "COL_Environment",
+            "prop": "COL_Props",
+        }.get(category, "COL_LibraryAssets")
+        target_col = str(params.get("collection_name") or "").strip() or default_col
+
+        ext = path.suffix.lower()
+        # 1. HDRI environment map
+        if category == "hdri" or ext in (".exr", ".hdr"):
+            rk.setup_world_hdri(str(path), strength=strength, rotation_z_deg=rot_z)
+            return {
+                "asset_id": asset_id,
+                "category": category,
+                "loaded_type": "hdri",
+                "path": str(path),
+                "strength": strength,
+                "rotation_z_deg": rot_z,
+            }
+
+        # 2. 4K Studio Backdrop Cyclorama
+        if category == "studio_backdrop" or ext in (".png", ".jpg", ".jpeg", ".webp"):
+            if dh_studio is not None and hasattr(dh_studio, "_build_curved_backdrop_wall"):
+                wall_name = dh_studio._build_curved_backdrop_wall(
+                    path,
+                    collection_name=target_col,
+                    strength=strength,
+                )
+                return {
+                    "asset_id": asset_id,
+                    "category": category,
+                    "loaded_type": "studio_backdrop",
+                    "object": wall_name,
+                    "collection": target_col,
+                }
+            raise RuntimeError("studio_builder unavailable to mount studio_backdrop cyclorama")
+
+        # 3. Native Blender .blend asset (avatar, character_3d, scene_3d, prop)
+        if ext == ".blend":
+            before = set(bpy.data.objects.keys())
+            with bpy.data.libraries.load(str(path), link=False) as (data_from, data_to):
+                data_to.objects = list(data_from.objects)
+
+            include_cams_lights = bool(params.get("include_cameras_lights", category == "scene_3d"))
+            loaded_objs = []
+            for obj in list(data_to.objects):
+                if obj is None:
+                    continue
+                if not include_cams_lights and obj.type in ("CAMERA", "LIGHT"):
+                    bpy.data.objects.remove(obj, do_unlink=True)
+                    continue
+                rk.link_to_collection(obj, target_col)
+                loaded_objs.append(obj)
+
+            roots: list[str] = []
+            for obj in loaded_objs:
+                if obj.parent is None:
+                    obj.location.x += float(loc[0])
+                    obj.location.y += float(loc[1])
+                    obj.location.z += float(loc[2])
+                    if abs(rot_z) > 1e-6:
+                        obj.rotation_euler.z += math.radians(rot_z)
+                    if isinstance(scale_val, (int, float)) and abs(float(scale_val) - 1.0) > 1e-6:
+                        s = float(scale_val)
+                        obj.scale = (obj.scale.x * s, obj.scale.y * s, obj.scale.z * s)
+                    elif isinstance(scale_val, list) and len(scale_val) == 3:
+                        obj.scale = (
+                            obj.scale.x * float(scale_val[0]),
+                            obj.scale.y * float(scale_val[1]),
+                            obj.scale.z * float(scale_val[2]),
+                        )
+                    roots.append(obj.name)
+
+            new_names = [o.name for o in loaded_objs if o.name not in before]
+            return {
+                "asset_id": asset_id,
+                "category": category,
+                "loaded_type": "blend",
+                "collection": target_col,
+                "loaded_objects": new_names,
+                "root_objects": roots,
+                "armatures": [o.name for o in loaded_objs if o.type == "ARMATURE"],
+            }
+
+        # 4. VRM / GLB / GLTF / FBX / OBJ asset
+        if ext == ".vrm" and dh_av is not None:
+            res = dh_av.import_vrm_or_glb_avatar(
+                asset_path=str(path),
+                avatar_id=asset_id,
+                avatar_type="vrm_virtual",
+            )
+            arm_name = str(res.get("armature_name") or "")
+            arm_obj = bpy.data.objects.get(arm_name) if arm_name else None
+            if arm_obj is not None:
+                arm_obj.location = (float(loc[0]), float(loc[1]), float(loc[2]))
+                if abs(rot_z) > 1e-6:
+                    arm_obj.rotation_euler.z += math.radians(rot_z)
+                if isinstance(scale_val, (int, float)) and abs(float(scale_val) - 1.0) > 1e-6:
+                    s = float(scale_val)
+                    arm_obj.scale = (arm_obj.scale.x * s, arm_obj.scale.y * s, arm_obj.scale.z * s)
+            return {**res, "asset_id": asset_id, "category": category, "loaded_type": "vrm"}
+
+        imp = self._import_asset({"path": str(path), "collection": target_col, "location": loc, "scale": scale_val})
+        if abs(rot_z) > 1e-6:
+            for rname in imp.get("root_objects") or []:
+                robj = bpy.data.objects.get(rname)
+                if robj is not None:
+                    robj.rotation_euler.z += math.radians(rot_z)
+        return {**imp, "asset_id": asset_id, "category": category, "loaded_type": ext.lstrip(".")}
 
     def _render_preview(self, params: dict[str, Any]) -> dict[str, Any]:
         scene = bpy.context.scene

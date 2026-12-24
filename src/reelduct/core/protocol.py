@@ -131,3 +131,58 @@ class RunCancelCommand(BaseModel):
 class EvolutionSyncCommand(BaseModel):
     type: Literal["evolution.sync"] = "evolution.sync"
     rules: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AssetJobDispatchCommand(BaseModel):
+    type: Literal["asset.job"] = "asset.job"
+    job_id: str
+    asset_id: str
+    action: Literal[
+        "sync_catalog",
+        "ingest_upload",
+        "extract_from_project",
+        "generate_studio_backdrop",
+        "generate_3d_asset",
+        "delete_asset",
+    ]
+    category: str = ""
+    name: str = ""
+    params: dict[str, Any] = Field(default_factory=dict)
+    provider_credentials: dict[str, str] = Field(default_factory=dict)
+
+
+class AssetJobEventMessage(BaseModel):
+    type: Literal["asset.job.event"] = "asset.job.event"
+    job_id: str
+    asset_id: str
+    stage: str = "processing"
+    title: str = ""
+    detail: str = ""
+    progress: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class AssetJobResultMessage(BaseModel):
+    type: Literal["asset.job.result"] = "asset.job.result"
+    job_id: str
+    asset_id: str
+    ok: bool = True
+    status: Literal["ready", "failed", "deleted"] = "ready"
+    error: str = ""
+    asset_meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class AssetInspectProjectCommand(BaseModel):
+    type: Literal["asset.inspect_project"] = "asset.inspect_project"
+    request_id: str
+    project_id: str
+
+
+class AssetInspectProjectResultMessage(BaseModel):
+    type: Literal["asset.inspect_result"] = "asset.inspect_result"
+    request_id: str
+    project_id: str
+    ok: bool = True
+    error: str = ""
+    collections: list[str] = Field(default_factory=list)
+    objects: list[dict[str, Any]] = Field(default_factory=list)
+    armatures: list[str] = Field(default_factory=list)

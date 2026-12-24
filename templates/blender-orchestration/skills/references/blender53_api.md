@@ -121,3 +121,8 @@ cam2, target2 = rk.setup_camera_rig("CAM_Close", location=(1.4, -2.6, 1.45), tar
 rk.bind_camera_marker(cam1, frame=1, marker_name="Act1_Wide")
 rk.bind_camera_marker(cam2, frame=97, marker_name="Act2_Close")
 ```
+
+## Unified Asset Library MCP Tools (Cross-Project & Cross-Paradigm Reuse)
+
+- `blender_list_library_assets(category="")`: Inspect available reusable assets on the compute node (`avatar`, `studio_backdrop`, `character_3d`, `scene_3d`, `prop`, `hdri`).
+- `blender_load_library_asset(asset_id, location_json="[0, 0, 0]", rotation_z_deg=0.0, scale=1.0, collection_name="")`: Append a reusable `.blend`/`.vrm`/`.glb`/`.fbx` model, mount a 4K studio backdrop cyclorama, or attach a cached HDRI straight into the live scene (always call AFTER `rk.clear_scene()`).

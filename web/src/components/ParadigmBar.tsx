@@ -1,5 +1,5 @@
 import React from "react";
-import { Cpu, Film, LogOut, Sparkles } from "lucide-react";
+import { Boxes, Cpu, Film, LogOut, Sparkles } from "lucide-react";
 import type { AuthState, ComputeNode, ParadigmSpec } from "../api";
 
 interface Props {
@@ -7,8 +7,8 @@ interface Props {
   selectedParadigm: string;
   onSelectParadigm: (code: string) => void;
   auth: AuthState;
-  viewMode: "studio" | "showcase";
-  onChangeView: (mode: "studio" | "showcase") => void;
+  viewMode: "studio" | "assets" | "showcase";
+  onChangeView: (mode: "studio" | "assets" | "showcase") => void;
   nodes: ComputeNode[];
   onOpenLogin: () => void;
   onLogout: () => void;
@@ -92,6 +92,13 @@ export const ParadigmBar: React.FC<Props> = ({
               >
                 <Sparkles size={14} />
                 制片台
+              </button>
+              <button
+                className={`btn ${viewMode === "assets" ? "btn-primary" : ""}`}
+                onClick={() => onChangeView("assets")}
+              >
+                <Boxes size={14} />
+                资产库
               </button>
               <button
                 className={`btn ${viewMode === "showcase" ? "btn-primary" : ""}`}

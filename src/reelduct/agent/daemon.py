@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 import httpx
 import websockets
 
+from reelduct.agent.assets.asset_worker import AssetJobRunner
 from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.base import VideoEngine
 from reelduct.agent.engines.blender_orchestration.cli_adapters import load_custom_orchestrator_clis
@@ -32,6 +33,8 @@ from reelduct.agent.engines.video_editing.engine import VideoEditingEngine
 from reelduct.agent.evolution import EvolutionMemory
 from reelduct.core.models import CliBackendInfo, CliModelOption, NodeCapabilities
 from reelduct.core.protocol import (
+    AssetInspectProjectCommand,
+    AssetJobDispatchCommand,
     EvolutionSyncCommand,
     NodeHeartbeatMessage,
     NodeHelloMessage,
@@ -120,6 +123,8 @@ class ReelductAgentDaemon:
     def __init__(self, config: AgentConfig, engines: dict[str, VideoEngine] | None = None) -> None:
         self.config = config
         self.memory = EvolutionMemory(config.memory_file)
+        self.asset_runner = AssetJobRunner(config, self.memory)
+        self._asset_tasks: set[asyncio.Task[None]] = set()
         supports_model_arg = os.environ.get("REELDUCT_QODER_VIDEOGEN_MODEL_ARG", "").strip() in ("1", "true", "yes")
         self.engines: dict[str, VideoEngine] = engines or {
             "programmatic_code": ProgrammaticVideoEngine(config, self.memory),
@@ -717,9 +722,22 @@ class ReelductAgentDaemon:
                         mtype = data.get("type")
                         if mtype == "server.welcome":
                             self.memory.sync_from_server(data.get("evolution_rules") or [])
+                            sync_t = asyncio.create_task(self.asset_runner.sync_catalog())
+                            self._asset_tasks.add(sync_t)
+                            sync_t.add_done_callback(self._asset_tasks.discard)
                         elif mtype == "evolution.sync":
                             cmd = EvolutionSyncCommand.model_validate(data)
                             self.memory.sync_from_server(cmd.rules)
+                        elif mtype == "asset.job":
+                            acmd = AssetJobDispatchCommand.model_validate(data)
+                            at = asyncio.create_task(self.asset_runner.handle_job(acmd, self._send))
+                            self._asset_tasks.add(at)
+                            at.add_done_callback(self._asset_tasks.discard)
+                        elif mtype == "asset.inspect_project":
+                            icmd = AssetInspectProjectCommand.model_validate(data)
+                            it = asyncio.create_task(self.asset_runner.handle_inspect_project(icmd, self._send))
+                            self._asset_tasks.add(it)
+                            it.add_done_callback(self._asset_tasks.discard)
                         elif mtype == "run.dispatch":
                             dispatch = RunDispatchMessage.model_validate(data)
                             self._active_task = asyncio.create_task(self._execute_dispatch(dispatch))

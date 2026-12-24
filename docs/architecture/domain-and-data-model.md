@@ -158,7 +158,7 @@ classDiagram
 
 ## 2. 数据库实体关系图（SQLite WAL · Mermaid `erDiagram`）
 
-云端控制面使用单库 SQLite WAL（`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`），由 [`src/reelduct/server/db.py`](../../src/reelduct/server/db.py) 维护 8 张核心表及无损增量列迁移。
+云端控制面使用单库 SQLite WAL（`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;`），由 [`src/reelduct/server/db.py`](../../src/reelduct/server/db.py) 维护 9 张核心表（含统一资产库 `assets`）及无损增量列迁移。
 
 ```mermaid
 erDiagram
@@ -192,8 +192,9 @@ erDiagram
         text source_upload_id "范式4: 本地上传 upload_id"
         text edit_goal_preset "范式4: 剪辑增强预设"
         text avatar_id "范式5: 角色资产 ID (如 presenter_001)"
-        text dh_scene_template "范式5: tech_studio / warm_office / minimal_stage / custom"
+        text dh_scene_template "范式5: tech_studio / warm_office / minimal_stage / custom 或资产库 ID"
         text dh_framing "范式5: half_body / close_up / dynamic_multicam"
+        text reference_asset_ids_json "范式3/5 指定的资产库复用 ID 列表 JSON"
         text draft_storyboard_json "待审批/已锁定分镜蓝图 JSON"
         integer script_approved "0=待审批 1=已锁定"
         integer published "0=私有 1=公开至展厅"
@@ -281,9 +282,33 @@ erDiagram
         text updated_at "更新时间"
     }
 
+    ASSETS {
+        text id PK "统一资产 ID (e.g. vroid_sakura / tech_studio / chr_xxx)"
+        text name "资产展示名称"
+        text category "avatar / character_3d / studio_backdrop / scene_3d / prop / hdri"
+        text source "builtin / upload / extracted / ai_generated"
+        text status "ready / processing / failed"
+        text summary "简介描述"
+        text tags_json "标签列表 JSON"
+        text compatible_paradigms_json "兼容范式列表 JSON"
+        text rig_profile "骨骼规范 (vrm / articulated_joints 等)"
+        text gender "性别设定 (可空)"
+        text default_voice "推荐配语音色 (可空)"
+        text file_format "blend / png / exr 等"
+        integer file_size_bytes "算力节点主资产字节数"
+        text thumb_relpath "云端缩略图相对路径 _assets/<id>/thumb.jpg"
+        text source_project_id "若由工程提取则记录来源 project_id"
+        text node_id "所在算力节点 node_id"
+        text meta_json "扩展元数据 JSON"
+        text error "制作/同步异常详情"
+        text created_at "创建时间"
+        text updated_at "更新时间"
+    }
+
     PROJECTS ||--o{ MESSAGES : "包含多轮对话"
     PROJECTS ||--o{ RUNS : "触发多次执行"
     PROJECTS ||--o{ ARTIFACTS : "沉淀多版本成片"
+    PROJECTS ||--o{ ASSETS : "可提取 3D 资产入库"
     RUNS ||--o{ RUN_EVENTS : "产生有序事件流"
     RUNS ||--o| ARTIFACTS : "render 模式产出成片"
     NODES ||--o{ RUNS : "接单执行"

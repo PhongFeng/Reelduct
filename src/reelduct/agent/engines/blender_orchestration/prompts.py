@@ -15,11 +15,34 @@ STYLE_GUIDES: dict[str, str] = {
 }
 
 
+def _format_referenced_assets_block(referenced_assets: list[dict[str, Any]] | None, *, execution: bool) -> str:
+    if not referenced_assets:
+        return ""
+    lines = []
+    for a in referenced_assets:
+        lines.append(
+            f"- `{a.get('id')}`（{a.get('name')} · 分类 `{a.get('category')}` · 格式 `.{a.get('file_format')}`）"
+            + (f"：{a.get('summary')}" if a.get("summary") else "")
+        )
+    if execution:
+        return (
+            "\n## 导演指定的资产库复用资产（⚠️ 必须优先加载复用，严禁推倒重做！）\n"
+            + "\n".join(lines)
+            + "\n- 在构建场景/角色时，请**直接调用 `blender_load_library_asset(asset_id=\"<id>\", location_json=..., rotation_z_deg=..., scale=...)`** 将以上资产载入 Blender 场景（载入后再围绕它们做机位构图、补光与动画表演），不要从零用原始几何体重建已提供的角色、场景、道具或 HDRI！\n"
+        )
+    return (
+        "\n## 导演指定的资产库复用资产\n"
+        + "\n".join(lines)
+        + "\n- 本次 3D 蓝图与分镜请直接围绕以上已有可复用资产进行调度、灯光与运镜设计（无需在角色/场景拆解中从零重复造轮子）。\n"
+    )
+
+
 def build_blender_blueprint_prompt(
     dispatch: RunDispatchMessage,
     *,
     evolution_section: str,
     existing_storyboard: dict[str, Any] | None = None,
+    referenced_assets: list[dict[str, Any]] | None = None,
 ) -> str:
     opts: GenerationOptions = dispatch.options
     spec = ASPECT_RATIOS.get(opts.aspect_ratio, ASPECT_RATIOS["16:9"])
@@ -36,13 +59,14 @@ def build_blender_blueprint_prompt(
     if dispatch.conversation_context:
         lines = [f"- {m.get('role', 'user')}: {str(m.get('content', ''))[:300]}" for m in dispatch.conversation_context[-6:]]
         history_block = "\n## 最近对话背景\n" + "\n".join(lines) + "\n"
+    ref_assets_block = _format_referenced_assets_block(referenced_assets, execution=False)
 
     return f"""你是 Reelduct 的 **3D 总导演与技术美术总监**。
 当前处于 **【阶段 1：3D 制片蓝图与分镜策划（等待导演审批）】**——**本阶段严禁调用渲染、生图或编写 `.blend` 文件**，只需将完整、可审阅的 3D 制片蓝图写入当前工作区的 `storyboard.json`！
 
 ## 导演创作需求
 {dispatch.prompt}
-{history_block}{existing_block}
+{ref_assets_block}{history_block}{existing_block}
 ## 3D 制片规格
 - 目标画幅：{spec.ratio}（{spec.label}）
 - 3D 视觉风格（{opts.blender_style}）：{style_desc}
@@ -118,6 +142,7 @@ def build_blender_execution_prompt(
     height: int,
     fps: int,
     render_samples: int,
+    referenced_assets: list[dict[str, Any]] | None = None,
 ) -> str:
     opts: GenerationOptions = dispatch.options
     style_desc = STYLE_GUIDES.get(opts.blender_style, STYLE_GUIDES["stylized_3d"])
@@ -163,7 +188,7 @@ def build_blender_execution_prompt(
 - 3D 风格（{opts.blender_style}）：{style_desc}
 - 字幕烧录：{"开启（画面底部预留 14% 安全区！）" if opts.enable_subtitles else "关闭"}
 - {concept_instruction}
-{iterate_note}
+{_format_referenced_assets_block(referenced_assets, execution=True)}{iterate_note}
 {evolution_section}
 
 ## 必须完成的交付检查清单

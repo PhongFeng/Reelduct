@@ -55,12 +55,13 @@ Execute these 5 stages **in exact order**, passing each visual gate before movin
   - **MCP Token Plan (`generate_concept_image`)**: Call `generate_concept_image(asset_id=..., prompt=..., aspect_ratio=...)`.
 - Before writing your first modeling script, extract a concise **Reference Analysis** (silhouette proportions, 5–8 color palette hex/RGB values, camera lens/angle, key light direction, hero features) per `skills/references/concept_match_and_qa.md`.
 
-### Stage 3 — 3-Tier Modeling, Lookdev & Visual Convergence Gate
-1. Optionally call `polyhaven_search` + `polyhaven_download` for a matching CC0 HDRI (1k) or PBR floor/wall texture.
-2. Call `blender_exec_python(label="init_env_cam_lights", snapshot_name="v01_scene", stage_hint="modeling", code=...)` to:
-   - `rk.clear_scene()`, `rk.setup_scene(...)`, build a grounded 3-layer environment (foreground framing, midground stage, background silhouettes — **never an empty gray void**), set motivated lighting + camera rig early, and optionally add `rk.setup_volumetric_atmosphere(...)` and `rk.setup_compositor_beauty_stack(...)`.
-3. Call `blender_exec_python(label="build_characters_and_props", snapshot_name="v02_modeled", stage_hint="modeling", code=...)` following the **Tier 1 -> Tier 2 -> Tier 3** hierarchy (`rk.apply_hard_surface_stack`, `rk.make_weathered_pbr_material` / `rk.make_stylized_toon_material`, `rk.create_cable_or_pipe`, `rk.scatter_instances_gn`, instanced greebles).
-4. **MANDATORY VISUAL CONVERGENCE CHECK**: Call `blender_render_preview(frame=1, tag="model_check")` and score against `concept_match_and_qa.md`:
+### Stage 3 — 3-Tier Modeling, Asset Library Reuse, Lookdev & Visual Convergence Gate
+1. **Check Reusable Asset Library First**: If the brief lists `referenced_assets` (or you want existing characters/props/studios/HDRIs), call `blender_list_library_assets()` and load them directly via `blender_load_library_asset(asset_id=..., location_json="[0,0,0]", rotation_z_deg=0, scale=1.0)` — never rebuild a library asset from scratch!
+2. Optionally call `polyhaven_search` + `polyhaven_download` for a matching CC0 HDRI (1k) or PBR floor/wall texture.
+3. Call `blender_exec_python(label="init_env_cam_lights", snapshot_name="v01_scene", stage_hint="modeling", code=...)` to:
+   - `rk.clear_scene()`, `rk.setup_scene(...)`, build a grounded 3-layer environment (foreground framing, midground stage, background silhouettes — **never an empty gray void**), set motivated lighting + camera rig early, and optionally add `rk.setup_volumetric_atmosphere(...)` and `rk.setup_compositor_beauty_stack(...)`. (Note: if loading library assets, call `rk.clear_scene()` BEFORE `blender_load_library_asset`!)
+4. Call `blender_exec_python(label="build_characters_and_props", snapshot_name="v02_modeled", stage_hint="modeling", code=...)` following the **Tier 1 -> Tier 2 -> Tier 3** hierarchy (`rk.apply_hard_surface_stack`, `rk.make_weathered_pbr_material` / `rk.make_stylized_toon_material`, `rk.create_cable_or_pipe`, `rk.scatter_instances_gn`, instanced greebles).
+5. **MANDATORY VISUAL CONVERGENCE CHECK**: Call `blender_render_preview(frame=1, tag="model_check")` and score against `concept_match_and_qa.md`:
    - List top prioritized gaps (Camera -> Silhouette -> Panel Depth -> Material Contrast -> Lighting/Exposure -> Grounding);
    - Fix all Blocker/Major gaps via `blender_exec_python(label="fix_lookdev", snapshot_name="v02_modeled")` and re-verify with `blender_render_preview` (up to 2–3 focused passes until `SHIP`!).
 

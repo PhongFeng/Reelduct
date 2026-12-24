@@ -14,6 +14,7 @@ from reelduct.server.auth import AuthService, LoginRateLimiter
 from reelduct.server.config import ServerConfig
 from reelduct.server.db import Database
 from reelduct.server.hub import NodeHub
+from reelduct.server.routes import assets as assets_routes
 from reelduct.server.routes import auth as auth_routes
 from reelduct.server.routes import node as node_routes
 from reelduct.server.routes import public as public_routes
@@ -52,6 +53,7 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
     app.include_router(public_routes.router)
     app.include_router(auth_routes.router)
     app.include_router(studio_routes.router)
+    app.include_router(assets_routes.router)
     app.include_router(node_routes.router)
 
     web_dist: Path = cfg.web_dist_dir

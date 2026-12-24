@@ -8,7 +8,7 @@
 | 文档 | 核心内容 | 包含图表 |
 | :--- | :--- | :--- |
 | [system-architecture.md](architecture/system-architecture.md) | 系统边界、C4 Level 1/2/3 架构设计、云端↔算力节点双向协议、安全模型与双机部署拓扑 | Mermaid C4 上下文/容器/组件图、WSS/SSE 时序图 |
-| [domain-and-data-model.md](architecture/domain-and-data-model.md) | 领域对象与引擎继承体系、SQLite WAL 8 表结构、项目与任务状态机、API 接口汇总 | Mermaid 类图 (`classDiagram`)、ER 图 (`erDiagram`)、状态机 (`stateDiagram-v2`) |
+| [domain-and-data-model.md](architecture/domain-and-data-model.md) | 领域对象与引擎继承体系、SQLite WAL 9 表结构（含统一资产库）、项目与任务状态机、API 接口汇总 | Mermaid 类图 (`classDiagram`)、ER 图 (`erDiagram`)、状态机 (`stateDiagram-v2`) |
 | [feature-spec-and-acceptance.md](architecture/feature-spec-and-acceptance.md) | 复杂功能从需求（PRD/RFC）→ 技术设计 → 离线/真机验收（DoD）的统一研发规范与模板 | Mermaid 研发交付流程图 + 验收门禁矩阵 |
 
 ### 2. 五大视频制作范式独立技术文档 (`docs/paradigms/`)
@@ -16,7 +16,7 @@
 | :--- | :--- | :--- | :--- |
 | 01 | [代码程序化视频](paradigms/01-programmatic-code.md) | `src/reelduct/agent/engines/programmatic/` | Codex / Antigravity CLI, Remotion, React, Qwen3-TTS ICL, FFmpeg |
 | 02 | [原生多模态生成](paradigms/02-native-multimodal.md) | `src/reelduct/agent/engines/native_multimodal/` | Qoder CN CLI, Wan 3.0 / HappyWan, 百炼 Token Plan / 直连 API, FFmpeg |
-| 03 | [MCP / Agent 编排（Blender 3D）](paradigms/03-agent-orchestration-blender.md) | `src/reelduct/agent/engines/blender_orchestration/` | Blender 5.3 Metal 无头 Worker, 13 工具 MCP, Codex 概念图, Poly Haven, Qwen3-TTS |
+| [03](paradigms/03-agent-orchestration-blender.md) | [MCP / Agent 编排（Blender 3D）](paradigms/03-agent-orchestration-blender.md) | `src/reelduct/agent/engines/blender_orchestration/` | Blender 5.3 Metal 无头 Worker, 15 工具 MCP（含资产库复用）, Codex 概念图, Poly Haven, Qwen3-TTS |
 | 04 | [视频编辑/增强](paradigms/04-video-editing-enhancement.md) | `src/reelduct/agent/engines/video_editing/` | 可插拔 Ghost-Downloader-3, 500MB 流式上传, MLX-Whisper, 12 工具后期 MCP |
 | 05 | [数字人/驱动生成（VRoid VRM 虚拟人）](paradigms/05-digital-human-gnm.md) | `src/reelduct/agent/engines/digital_human/` | VRoid .vrm, 自定义 .glb/.fbx, 4K AI 虚拟摄影棚 + HDRI, 跨骨架表演层, 15 工具 MCP |
 
@@ -30,6 +30,7 @@
 | [ADR-005](adr/ADR-005-pluggable-downloaders-and-local-editing.md) | 可插拔下载器插件注册表（Ghost-Downloader-3 优先）与本地增强闭环 | Accepted |
 | [ADR-006](adr/ADR-006-gnm-v4-openxr-pca-reusable-avatars.md) | Google GNM v4 纯 NumPy 跨拓扑口型求解与资产/表演分离架构 | Accepted |
 | [ADR-007](adr/ADR-007-mpfb2-vrm-25d-virtual-studio.md) | 数字人 2.0 虚拟主播架构（VRoid .vrm + 2.5D 虚拟制片影棚）与写实轨道退场决策 | Accepted |
+| [ADR-008](adr/ADR-008-unified-asset-library.md) | 统一可视化资产库与跨范式 3D / 影棚复用架构 | Accepted |
 
 ---
 

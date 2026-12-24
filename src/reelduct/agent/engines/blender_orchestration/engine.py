@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from reelduct.agent.assets.asset_store import UnifiedAssetStore
 from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.base import EmitFn, EngineResult, VideoEngine
 from reelduct.agent.engines.blender_orchestration.cli_adapters import (
@@ -157,7 +158,6 @@ class BlenderOrchestrationEngine(VideoEngine):
             "--gpu-backend",
             "metal",
             "-noaudio",
-            "--factory-startup",
             "--python",
             str(worker_script),
             "--",
@@ -168,6 +168,8 @@ class BlenderOrchestrationEngine(VideoEngine):
         ]
         if load_blend and load_blend.is_file():
             cmd.extend(["--load-blend", str(load_blend)])
+        else:
+            cmd.append("--clean-scene")
 
         worker_log = (workspace / "blender_worker.log").open("wb")
         proc = await asyncio.create_subprocess_exec(
@@ -244,6 +246,26 @@ class BlenderOrchestrationEngine(VideoEngine):
         if fps not in (24, 25, 30):
             fps = 24
         render_samples = QUALITY_SAMPLES.get(opts.blender_quality, 36)
+        asset_store = UnifiedAssetStore(
+            assets_dir=self.config.assets_dir,
+            avatars_dir=self.config.avatars_dir,
+            scenes_dir=self.config.scenes_dir,
+            hdri_dir=self.config.hdri_cache_dir,
+        )
+        referenced_assets: list[dict[str, Any]] = []
+        for aid in opts.reference_asset_ids or []:
+            rec = asset_store.resolve_asset(aid)
+            if rec:
+                referenced_assets.append(
+                    {
+                        "id": rec["id"],
+                        "name": rec["name"],
+                        "category": rec["category"],
+                        "summary": rec["summary"],
+                        "file_format": rec["file_format"],
+                        "rig_profile": rec.get("rig_profile", ""),
+                    }
+                )
 
         proj_cfg = {
             "project_id": dispatch.project_id,
@@ -263,6 +285,8 @@ class BlenderOrchestrationEngine(VideoEngine):
             "concept_image_source": opts.concept_image_source,
             "image_model": opts.image_model,
             "enable_subtitles": opts.enable_subtitles,
+            "reference_asset_ids": list(opts.reference_asset_ids or []),
+            "referenced_assets": referenced_assets,
         }
         (ws / "project.config.json").write_text(json.dumps(proj_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -292,6 +316,7 @@ class BlenderOrchestrationEngine(VideoEngine):
                 dispatch,
                 evolution_section=evolution_section,
                 existing_storyboard=existing_sb,
+                referenced_assets=referenced_assets,
             )
             cli_res = await run_orchestrator_cli(
                 config=self.config,
@@ -435,6 +460,11 @@ class BlenderOrchestrationEngine(VideoEngine):
         try:
             mcp_env: dict[str, str] = {
                 "REELDUCT_TTS_URL": self.config.tts_url,
+                "REELDUCT_AGENT_HOME": str(self.config.agent_home),
+                "REELDUCT_ASSETS_DIR": str(self.config.assets_dir),
+                "REELDUCT_AVATARS_DIR": str(self.config.avatars_dir),
+                "REELDUCT_SCENES_DIR": str(self.config.scenes_dir),
+                "REELDUCT_HDRI_CACHE_DIR": str(self.config.hdri_cache_dir),
                 "REELDUCT_POLYHAVEN_CACHE": str(self.config.agent_home / "cache" / "polyhaven"),
             }
             if api_key:
@@ -458,6 +488,7 @@ class BlenderOrchestrationEngine(VideoEngine):
                 height=height,
                 fps=fps,
                 render_samples=render_samples,
+                referenced_assets=referenced_assets,
             )
 
             cli_res = await run_orchestrator_cli(
