@@ -539,6 +539,10 @@ export const StudioWorkspace: React.FC<Props> = ({
     } else if (pendingAssetToUse.category === "motion") {
       setDhMode("dance");
       setDanceMotionId(pendingAssetToUse.id);
+      if (cliBackend === "qoder") {
+        setCliBackend("codex");
+        setModel("");
+      }
       if (avatarId === "vroid_sakura" && assets.some((a) => a.id === "vroid_ren")) {
         setAvatarId("vroid_ren");
       }
@@ -1230,6 +1234,10 @@ export const StudioWorkspace: React.FC<Props> = ({
                 setSelectedId(null);
                 setDetail(null);
                 setError("");
+                if (!isNative && cliBackend === "qoder") {
+                  setCliBackend("codex");
+                  setModel("");
+                }
                 setMobilePane("chat");
               }}
             >
@@ -1274,7 +1282,10 @@ export const StudioWorkspace: React.FC<Props> = ({
                     </div>
                     <div className="project-item-row" style={{ fontSize: 11, color: "var(--muted)" }}>
                       <span>
-                        {formatParadigmShort(p.paradigm)} · {p.aspect_ratio} ·{" "}
+                        {p.paradigm === "digital_human" && p.dh_mode === "dance"
+                          ? "舞蹈 MV"
+                          : formatParadigmShort(p.paradigm)}{" "}
+                        · {p.aspect_ratio} ·{" "}
                         {isProjNative
                           ? p.video_model || "happywan"
                           : p.paradigm === "agent_orchestration"
@@ -1282,7 +1293,9 @@ export const StudioWorkspace: React.FC<Props> = ({
                           : p.paradigm === "video_editing"
                           ? p.color_grade_preset || "natural_clean"
                           : p.paradigm === "digital_human"
-                          ? `${p.avatar_id || "vroid_sakura"} · ${SCENE_LABELS[p.dh_scene_template || "tech_studio"] || p.dh_scene_template || "科技演播室"}`
+                          ? p.dh_mode === "dance"
+                            ? `${p.avatar_id || "vroid_ren"} · ${DANCE_STAGE_LABELS[p.dance_stage_template || "cyber_neon_stage"] || "霓虹舞台"}`
+                            : `${p.avatar_id || "vroid_sakura"} · ${SCENE_LABELS[p.dh_scene_template || "tech_studio"] || p.dh_scene_template || "科技演播室"}`
                           : p.voice}
                       </span>
                       <span className={`badge ${sm.badge}`} style={{ padding: "1px 6px", fontSize: 10.5 }}>
@@ -1555,9 +1568,13 @@ export const StudioWorkspace: React.FC<Props> = ({
                           : isEditing
                           ? `共 ${activeStoryboard!.scenes.length} 个剪辑片段 · 目标画幅 ${aspectRatio} · 调色 ${colorGradePreset} · 字幕 ${subtitleStyle}`
                           : isDigitalHuman
-                          ? `共 ${activeStoryboard!.scenes.length} 段台词 · 虚拟人 ${avatarId} · 场景 ${
-                              SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate
-                            } · ${dhRenderEngine} · 约 ${totalNarrationChars} 字口播`
+                          ? dhMode === "dance"
+                            ? `共 ${activeStoryboard!.scenes.length} 段舞美运镜 · 偶像 ${avatarId} · 舞台 ${
+                                DANCE_STAGE_LABELS[danceStageTemplate] || danceStageTemplate
+                              } · ${dhRenderEngine}`
+                            : `共 ${activeStoryboard!.scenes.length} 段台词 · 虚拟人 ${avatarId} · 场景 ${
+                                SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate
+                              } · ${dhRenderEngine} · 约 ${totalNarrationChars} 字口播`
                           : `共 ${activeStoryboard!.scenes.length} 幕 · 约 ${totalNarrationChars} 字旁白（成片时长将按真实语速自然生成）`}
                       </div>
                     </div>

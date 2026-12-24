@@ -68,8 +68,9 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
 
 
 def _normalize_dh_storyboard(sb: dict[str, Any], dispatch: RunDispatchMessage) -> dict[str, Any]:
-    """Ensure `performance` and `scenes` stay synchronized for both GNM protocol & Web UI editor."""
+    """Ensure `performance` and `scenes` stay synchronized for both GNM/VRM speech & 3D Dance MV."""
     opts = dispatch.options
+    is_dance = opts.dh_mode == "dance" or str(sb.get("dh_mode") or "") == "dance"
     perf = sb.get("performance") if isinstance(sb.get("performance"), list) and sb["performance"] else None
     scenes = sb.get("scenes") if isinstance(sb.get("scenes"), list) and sb["scenes"] else None
     items = perf or scenes or []
@@ -78,34 +79,48 @@ def _normalize_dh_storyboard(sb: dict[str, Any], dispatch: RunDispatchMessage) -
         if not isinstance(it, dict):
             continue
         txt = str(it.get("text") or it.get("narration") or "").strip()
+        if not txt and is_dance:
+            txt = str(it.get("visual_plan") or it.get("title") or f"舞蹈段落 {idx}").strip()
         if not txt:
             continue
         entry = {
             **it,
-            "id": str(it.get("id") or f"perf_{idx:02d}"),
-            "title": str(it.get("title") or f"段落 {idx}"),
+            "id": str(it.get("id") or (f"mv_{idx:02d}" if is_dance else f"perf_{idx:02d}")),
+            "title": str(it.get("title") or (f"舞段 {idx}" if is_dance else f"段落 {idx}")),
             "text": txt,
             "narration": txt,
-            "expression": it.get("expression") if isinstance(it.get("expression"), dict) else {"smile": 0.5},
+            "expression": it.get("expression") if isinstance(it.get("expression"), dict) else {"smile": 0.55},
             "gaze": str(it.get("gaze") or "camera"),
             "actions": it.get("actions") if isinstance(it.get("actions"), list) else [],
-            "camera": str(it.get("camera") or "medium_shot"),
-            "visual_plan": str(it.get("visual_plan") or f"景别 {opts.dh_framing} · 视线 {it.get('gaze', 'camera')}"),
+            "camera": str(it.get("camera") or ("DCAM_FrontFull" if is_dance else "medium_shot")),
+            "visual_plan": str(
+                it.get("visual_plan")
+                or (
+                    f"舞台 {opts.dance_stage_template} · 机位 {it.get('camera', opts.dance_camera_mode)}"
+                    if is_dance
+                    else f"景别 {opts.dh_framing} · 视线 {it.get('gaze', 'camera')}"
+                )
+            ),
         }
         normalized.append(entry)
 
     sb["paradigm"] = "digital_human"
+    sb["dh_mode"] = "dance" if is_dance else "speech"
     sb["performance"] = normalized
     sb["scenes"] = normalized
-    sb.setdefault("title", dispatch.project_title or "数字人口播成片")
+    sb.setdefault("title", dispatch.project_title or ("虚拟偶像 3D 舞蹈 MV" if is_dance else "数字人口播成片"))
     sb.setdefault(
         "character",
         {"id": sanitize_asset_id(opts.avatar_id), "gender": opts.avatar_gender, "outfit": opts.avatar_outfit},
     )
-    sb.setdefault(
-        "scene",
-        {"template": opts.dh_scene_template, "custom_prompt": opts.dh_scene_prompt, "lighting": "soft_studio"},
-    )
+    if is_dance:
+        sb["scene"] = {"template": opts.dance_stage_template, "lighting": "beat_reactive_stage"}
+        sb.setdefault("motion", {"id": opts.dance_motion_id})
+    else:
+        sb.setdefault(
+            "scene",
+            {"template": opts.dh_scene_template, "custom_prompt": opts.dh_scene_prompt, "lighting": "soft_studio"},
+        )
     return sb
 
 
@@ -339,10 +354,14 @@ class DigitalHumanEngine(VideoEngine):
             await emit(
                 "scripting",
                 "status",
-                "策划数字人表演与分镜蓝图",
-                f"角色={avatar_id} · 场景={opts.dh_scene_template} · 由 {cli_backend} 生成台词、表情、关键词手势与运镜协议",
+                "策划 3D 舞蹈 MV 舞美与运镜蓝图" if is_dance else "策划数字人表演与分镜蓝图",
+                (
+                    f"偶像={avatar_id} · 舞步={resolved_motion_id or 'auto'} · 舞台={opts.dance_stage_template} · 由 {cli_backend} 策划节拍运镜与灯光方案"
+                    if is_dance
+                    else f"角色={avatar_id} · 场景={opts.dh_scene_template} · 由 {cli_backend} 生成台词、表情、关键词手势与运镜协议"
+                ),
                 0.08,
-                {"cli_backend": cli_backend, "avatar_id": avatar_id},
+                {"cli_backend": cli_backend, "avatar_id": avatar_id, "dh_mode": opts.dh_mode},
             )
             sb_path = ws / "storyboard.json"
             existing_sb = None
@@ -405,8 +424,15 @@ class DigitalHumanEngine(VideoEngine):
 
             seg_cnt = len(storyboard["scenes"])
             summary = cli_res.last_message.strip() or (
-                f"数字人表演蓝图已生成（共 {seg_cnt} 段台词 · 角色 `{avatar_id}` · 场景 `{opts.dh_scene_template}`）。"
-                "请在右侧审阅口播文案、表情与关键词手势锚点，确认后点击「审批蓝图并生成数字人视频」。"
+                (
+                    f"3D 舞蹈 MV 蓝图已生成（共 {seg_cnt} 段舞美运镜 · 偶像 `{avatar_id}` · 舞步 `{resolved_motion_id}` · 舞台 `{opts.dance_stage_template}`）。"
+                    "请在右侧审阅机位切换与舞台灯光方案，确认后点击「审批蓝图并生成舞蹈 MV」。"
+                )
+                if is_dance
+                else (
+                    f"数字人表演蓝图已生成（共 {seg_cnt} 段台词 · 角色 `{avatar_id}` · 场景 `{opts.dh_scene_template}`）。"
+                    "请在右侧审阅口播文案、表情与关键词手势锚点，确认后点击「审批蓝图并生成数字人视频」。"
+                )
             )
             return EngineResult(
                 mode="script",

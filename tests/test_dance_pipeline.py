@@ -344,3 +344,38 @@ async def test_blender53_dance_retarget_physics_stage_and_compose_smoke(tmp_path
             assert any(hi > 40 for _, hi in extrema), "Dance stage render should not be dark/blank"
     finally:
         await engine._stop_blender_worker(proc, sock)
+
+
+def test_dance_storyboard_normalization_keeps_silent_dance_scenes() -> None:
+    from reelduct.agent.engines.digital_human.engine import _normalize_dh_storyboard
+    from reelduct.core.models import GenerationOptions
+    from reelduct.core.protocol import RunDispatchMessage
+
+    dispatch = RunDispatchMessage(
+        run_id="run_test_dance",
+        project_id="prj_test_dance",
+        project_title="霓虹热舞 MV",
+        paradigm="digital_human",
+        mode="script",
+        prompt="赛博霓虹舞台热舞",
+        options=GenerationOptions(
+            dh_mode="dance",
+            avatar_id="vroid_ren",
+            dance_motion_id="mot_bn_idol_flow",
+            dance_stage_template="cyber_neon_stage",
+            cli_backend="codex",
+        ),
+    )
+    raw_sb = {
+        "title": "霓虹热舞 MV",
+        "scenes": [
+            {"id": "mv_01", "title": "开场全景", "visual_plan": "双色霓虹脉冲开场", "camera": "DCAM_FrontFull"},
+            {"id": "mv_02", "title": "副歌特写", "visual_plan": "近景眨眼微笑", "camera": "DCAM_CloseIdol"},
+        ],
+    }
+    norm = _normalize_dh_storyboard(raw_sb, dispatch)
+    assert norm["dh_mode"] == "dance"
+    assert norm["scene"]["template"] == "cyber_neon_stage"
+    assert len(norm["scenes"]) == 2
+    assert norm["scenes"][0]["narration"] == "双色霓虹脉冲开场"
+    assert len(norm["performance"]) == 2

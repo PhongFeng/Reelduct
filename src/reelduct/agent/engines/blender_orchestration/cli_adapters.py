@@ -687,8 +687,11 @@ async def _run_qoder_orchestrator(
         qoder_session_id=session_id,
     )
     stderr_lines: list[str] = []
+    json_errors: list[str] = []
+    stream_is_error = False
 
     async def _read_stdout() -> None:
+        nonlocal stream_is_error
         while True:
             raw = await _safe_readline(proc.stdout)  # type: ignore[arg-type]
             if not raw:
@@ -702,12 +705,29 @@ async def _run_qoder_orchestrator(
                 continue
             if ev.get("session_id"):
                 res.qoder_session_id = str(ev["session_id"])
-            if ev.get("type") == "result" and ev.get("result"):
-                res.last_message = str(ev["result"]).strip()
+            if ev.get("type") == "result":
+                if ev.get("is_error"):
+                    stream_is_error = True
+                    code = str(ev.get("error_code") or "").strip()
+                    errs = ev.get("errors")
+                    if isinstance(errs, list) and errs:
+                        for e in errs:
+                            json_errors.append(str(e))
+                    elif ev.get("error_message"):
+                        json_errors.append(str(ev["error_message"]))
+                    if code:
+                        json_errors.append(f"error_code={code}")
+                elif ev.get("result"):
+                    res.last_message = str(ev["result"]).strip()
             elif ev.get("type") == "assistant" and isinstance(ev.get("message"), dict):
+                is_synth = str(ev["message"].get("model") or "") == "<synthetic>"
                 for blk in ev["message"].get("content") or []:
                     if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text"):
-                        res.last_message = str(blk["text"]).strip()
+                        txt = str(blk["text"]).strip()
+                        if is_synth and ("failed" in txt.lower() or "403" in txt or "error" in txt.lower()):
+                            json_errors.append(txt)
+                        else:
+                            res.last_message = txt
                     elif isinstance(blk, dict) and blk.get("type") == "tool_use":
                         await emit("modeling", "mcp", f"Qoder 调用 {blk.get('name', 'tool')}", "", None, None)
 
@@ -744,7 +764,18 @@ async def _run_qoder_orchestrator(
         await asyncio.gather(t_out, t_err, return_exceptions=True)
 
     res.returncode = proc.returncode if proc.returncode is not None else -1
-    res.stderr_tail = "\n".join(stderr_lines[-25:])
+    if stream_is_error and res.returncode == 0:
+        res.returncode = 1
+    if json_errors:
+        joined = " | ".join(dict.fromkeys(json_errors))
+        if "403" in joined or "pricingUrl" in joined:
+            res.stderr_tail = (
+                f"Qoder CN 推理接口返回 403（当前账号无可用模型额度或需升级订阅，建议在「参数设置」将导演 CLI 切回 Codex CLI）：{joined}"
+            )
+        else:
+            res.stderr_tail = joined
+    else:
+        res.stderr_tail = "\n".join(stderr_lines[-25:])
     if cancel_event.is_set():
         raise asyncio.CancelledError("Cancelled during Qoder 3D orchestration")
     return res

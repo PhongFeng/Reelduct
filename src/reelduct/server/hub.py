@@ -296,12 +296,19 @@ class NodeHub:
             conn = self._nodes.get(node_id)
             if conn and conn.busy_run_id == msg.run_id:
                 conn.busy_run_id = None
+            existing_run = self.db.get_run(msg.run_id)
+            preserved_backend = (
+                msg.cli_backend
+                if msg.cli_backend and msg.cli_backend != "codex"
+                else ((existing_run or {}).get("cli_backend") or msg.cli_backend or "codex")
+            )
+            preserved_model = msg.model_used or ((existing_run or {}).get("model_used") or "")
             self.db.update_run(
                 msg.run_id,
                 status="failed",
                 stage="failed",
-                cli_backend=msg.cli_backend or "codex",
-                model_used=msg.model_used or "",
+                cli_backend=preserved_backend,
+                model_used=preserved_model,
                 codex_thread_id=msg.codex_thread_id,
                 error=msg.error,
                 finished_at=utc_now(),

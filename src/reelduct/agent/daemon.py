@@ -647,6 +647,8 @@ class ReelductAgentDaemon:
             fail = RunFailedMessage(
                 run_id=run_id,
                 project_id=project_id,
+                cli_backend=dispatch.options.cli_backend or "codex",
+                model_used=dispatch.options.model or "",
                 error=f"{type(exc).__name__}: {exc}",
             )
             try:
