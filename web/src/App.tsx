@@ -33,7 +33,7 @@ export default function App() {
   const [showNodeDrawer, setShowNodeDrawer] = useState(false);
   const [pendingAssetToUse, setPendingAssetToUse] = useState<AssetItem | null>(null);
   const [assetLibraryLaunch, setAssetLibraryLaunch] = useState<{
-    action?: "upload" | "generate";
+    action?: "upload" | "generate" | "extract_motion";
     category?: AssetCategory;
   } | null>(null);
   const [ready, setReady] = useState(false);
@@ -61,7 +61,7 @@ export default function App() {
 
   const handleUseAssetInStudio = useCallback((asset: AssetItem) => {
     const targetParadigm =
-      asset.category === "avatar" || asset.category === "studio_backdrop"
+      asset.category === "avatar" || asset.category === "studio_backdrop" || asset.category === "motion"
         ? "digital_human"
         : "agent_orchestration";
     setSelectedParadigm(targetParadigm);
@@ -70,7 +70,7 @@ export default function App() {
   }, []);
 
   const handleOpenAssetLibrary = useCallback(
-    (launch?: { action?: "upload" | "generate"; category?: AssetCategory }) => {
+    (launch?: { action?: "upload" | "generate" | "extract_motion"; category?: AssetCategory }) => {
       if (launch) setAssetLibraryLaunch(launch);
       setViewMode("assets");
     },

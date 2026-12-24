@@ -31,9 +31,11 @@ import reelduct_bpy_kit as rk  # noqa: E402
 
 try:
     import avatar_builders as dh_av  # noqa: E402
+    import dance_retargeter as dh_dance  # noqa: E402
     import rig_adapters as dh_rig  # noqa: E402
 except Exception:
     dh_av = None  # type: ignore[assignment]
+    dh_dance = None  # type: ignore[assignment]
     dh_rig = None  # type: ignore[assignment]
 
 
@@ -209,7 +211,7 @@ def _op_ingest_model(params: dict[str, Any]) -> dict[str, Any]:
     col_name = f"Avatar_{asset_id}" if category == "avatar" else f"Asset_{asset_id}"
     rig_profile = ""
 
-    if category == "avatar" and ext in (".vrm", ".glb", ".gltf", ".fbx") and dh_av is not None:
+    if category == "avatar" and ext in (".vrm", ".pmx", ".glb", ".gltf", ".fbx") and dh_av is not None:
         info = dh_av.import_vrm_or_glb_avatar(
             asset_path=src,
             avatar_id=asset_id,
@@ -223,6 +225,8 @@ def _op_ingest_model(params: dict[str, Any]) -> dict[str, Any]:
         before = set(bpy.data.objects.keys())
         if ext == ".vrm":
             bpy.ops.import_scene.vrm(filepath=str(src))
+        elif ext == ".pmx":
+            bpy.ops.mmd_tools.import_model(filepath=str(src), scale=0.08, clean_model=True, remove_doubles=False)
         elif ext in (".glb", ".gltf"):
             bpy.ops.import_scene.gltf(filepath=str(src))
         elif ext == ".fbx":
@@ -472,6 +476,74 @@ def _op_render_hdri_thumb(params: dict[str, Any]) -> dict[str, Any]:
     return {"preview_path": str(out_jpg), "width": 960, "height": 540}
 
 
+def _op_render_motion_thumb(params: dict[str, Any]) -> dict[str, Any]:
+    """Retarget dance motion onto a clean preview avatar and render 3 iconic pose frames for triptych preview."""
+    motion_path = Path(str(params["motion_path"])).resolve()
+    avatar_blend = Path(str(params["avatar_blend"])).resolve()
+    out_dir = Path(str(params["out_dir"])).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if dh_dance is None:
+        raise RuntimeError("dance_retargeter unavailable inside Blender ops")
+
+    rk.clear_scene()
+    # Load preview avatar blend
+    with bpy.data.libraries.load(str(avatar_blend), link=False) as (df, dt):
+        if df.collections:
+            dt.collections = list(df.collections)
+        else:
+            dt.objects = list(df.objects)
+    for c in getattr(dt, "collections", []) or []:
+        if c is not None:
+            bpy.context.scene.collection.children.link(c)
+    for o in getattr(dt, "objects", []) or []:
+        if o is not None and o.name not in bpy.context.scene.collection.objects:
+            bpy.context.scene.collection.objects.link(o)
+
+    ret = dh_dance.apply_dance_motion_to_avatar(
+        motion_path=motion_path,
+        fps=24,
+        max_duration_sec=10.0,
+        enable_physics=False,
+    )
+    f0, f1 = int(ret["frame_start"]), int(ret["frame_end"])
+    sample_frames = [
+        max(f0, int(round(f0 + (f1 - f0) * p)))
+        for p in (0.18, 0.50, 0.82)
+    ]
+
+    rk.setup_scene(width=320, height=400, fps=24, engine="EEVEE", samples=16, use_metal=True)
+    rk.setup_world_gradient(horizon_color=(0.12, 0.14, 0.24), zenith_color=(0.05, 0.06, 0.14), strength=0.95)
+    # Glossy subtle stage floor disc
+    bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=3.5, depth=0.06, location=(0.0, 0.0, -0.03))
+    fl = bpy.context.active_object
+    rk.assign_material(fl, rk.make_pbr_material("MAT_MotFloor", base_color=(0.05, 0.06, 0.11), metallic=0.25, roughness=0.14))
+
+    rk.add_area_light("Mot_Key", location=(1.4, -2.8, 2.4), target=(0, 0, 0.95), energy=180, size=2.0, color=(1.0, 0.96, 0.94), collection="PreviewRig")
+    rk.add_area_light("Mot_RimL", location=(-2.0, 1.8, 2.2), target=(0, 0, 1.0), energy=190, size=1.2, color=(0.28, 0.86, 1.0), collection="PreviewRig")
+    rk.add_area_light("Mot_RimR", location=(2.0, 1.8, 2.2), target=(0, 0, 1.0), energy=190, size=1.2, color=(1.0, 0.34, 0.78), collection="PreviewRig")
+
+    cam, _ = rk.setup_camera_rig("Mot_Cam", location=(0.0, -3.15, 0.95), target=(0.0, 0.0, 0.90), lens_mm=42.0, set_active=True)
+    scene = bpy.context.scene
+    scene.camera = cam
+    scene.render.image_settings.file_format = "PNG"
+
+    tiles: list[dict[str, Any]] = []
+    for idx, fn in enumerate(sample_frames):
+        scene.frame_set(fn)
+        bpy.context.view_layer.update()
+        tile_p = out_dir / f"pose_{idx}.png"
+        scene.render.filepath = str(tile_p)
+        bpy.ops.render.render(write_still=True)
+        tiles.append({"frame": fn, "path": str(tile_p)})
+
+    return {
+        "tiles": tiles,
+        "duration_sec": ret["duration_sec"],
+        "total_frames": ret["total_frames"],
+        "bones_retargeted": ret["bones_retargeted"],
+    }
+
+
 def main() -> int:
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
@@ -489,6 +561,7 @@ def main() -> int:
             "inspect_project": _op_inspect_project,
             "extract_project": _op_extract_project,
             "render_hdri_thumb": _op_render_hdri_thumb,
+            "render_motion_thumb": _op_render_motion_thumb,
         }
         fn = ops.get(args.op)
         if fn is None:

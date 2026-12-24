@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
   Layers,
   Loader2,
+  Music,
   Plus,
   Search,
   Sparkles,
@@ -20,6 +21,7 @@ export const ASSET_CATEGORY_META: Record<
   { label: string; shortLabel: string; aspect: "square" | "wide" }
 > = {
   avatar: { label: "虚拟主播", shortLabel: "虚拟主播", aspect: "square" },
+  motion: { label: "舞蹈动作", shortLabel: "舞步", aspect: "wide" },
   studio_backdrop: { label: "4K 演播影棚", shortLabel: "4K 影棚", aspect: "wide" },
   character_3d: { label: "3D 角色", shortLabel: "3D 角色", aspect: "square" },
   scene_3d: { label: "3D 场景", shortLabel: "3D 场景", aspect: "wide" },
@@ -31,6 +33,8 @@ export function renderCategoryIcon(cat: AssetCategory, size = 22) {
   switch (cat) {
     case "avatar":
       return <UserRound size={size} />;
+    case "motion":
+      return <Music size={size} />;
     case "studio_backdrop":
       return <ImageIcon size={size} />;
     case "scene_3d":
@@ -65,7 +69,7 @@ interface Props {
   selectedIds: string[];
   allowCustomOption?: { id: string; name: string; summary: string };
   onConfirm: (ids: string[]) => void;
-  onOpenAssetLibrary?: (launch?: { action?: "upload" | "generate"; category?: AssetCategory }) => void;
+  onOpenAssetLibrary?: (launch?: { action?: "upload" | "generate" | "extract_motion"; category?: AssetCategory }) => void;
   onClose: () => void;
 }
 
@@ -85,7 +89,7 @@ export const AssetPickerModal: React.FC<Props> = ({
     () =>
       allowedCategories && allowedCategories.length > 0
         ? allowedCategories
-        : ["avatar", "studio_backdrop", "character_3d", "scene_3d", "prop", "hdri"],
+        : ["avatar", "motion", "studio_backdrop", "character_3d", "scene_3d", "prop", "hdri"],
     [allowedCategories]
   );
 
@@ -284,13 +288,18 @@ export const AssetPickerModal: React.FC<Props> = ({
                 onClick={() => {
                   onClose();
                   onOpenAssetLibrary({
-                    action: defaultLaunchCat === "studio_backdrop" ? "generate" : "upload",
+                    action:
+                      defaultLaunchCat === "motion"
+                        ? "extract_motion"
+                        : defaultLaunchCat === "studio_backdrop"
+                        ? "generate"
+                        : "upload",
                     category: defaultLaunchCat,
                   });
                 }}
               >
                 <Plus size={13} />
-                去资产库上传 / AI 制作
+                {defaultLaunchCat === "motion" ? "从视频提取 / 上传新舞步" : "去资产库上传 / AI 制作"}
               </button>
             )}
             {mode === "multi" && (

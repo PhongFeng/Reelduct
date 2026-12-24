@@ -253,6 +253,15 @@ class Database:
             ("projects", "dh_render_engine", "TEXT NOT NULL DEFAULT 'EEVEE'"),
             ("projects", "dh_quality", "TEXT NOT NULL DEFAULT 'standard'"),
             ("projects", "dh_speech_speed", "REAL NOT NULL DEFAULT 1.0"),
+            ("projects", "dh_mode", "TEXT NOT NULL DEFAULT 'speech'"),
+            ("projects", "dance_motion_id", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "dance_stage_template", "TEXT NOT NULL DEFAULT 'cyber_neon_stage'"),
+            ("projects", "dance_camera_mode", "TEXT NOT NULL DEFAULT 'beat_auto'"),
+            ("projects", "dance_enable_physics", "INTEGER NOT NULL DEFAULT 1"),
+            ("projects", "dance_bgm_upload_id", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "dance_bgm_filename", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "dance_bgm_url", "TEXT NOT NULL DEFAULT ''"),
+            ("projects", "dance_max_duration_sec", "REAL NOT NULL DEFAULT 15.0"),
             ("projects", "draft_storyboard_json", "TEXT NOT NULL DEFAULT ''"),
             ("projects", "script_approved", "INTEGER NOT NULL DEFAULT 0"),
             ("projects", "public_summary", "TEXT NOT NULL DEFAULT ''"),
@@ -384,6 +393,15 @@ class Database:
         dh_render_engine: str = "EEVEE",
         dh_quality: str = "standard",
         dh_speech_speed: float = 1.0,
+        dh_mode: str = "speech",
+        dance_motion_id: str = "",
+        dance_stage_template: str = "cyber_neon_stage",
+        dance_camera_mode: str = "beat_auto",
+        dance_enable_physics: bool = True,
+        dance_bgm_upload_id: str = "",
+        dance_bgm_filename: str = "",
+        dance_bgm_url: str = "",
+        dance_max_duration_sec: float = 15.0,
     ) -> dict[str, Any]:
         pid = new_id("prj")
         now = utc_now()
@@ -399,8 +417,10 @@ class Database:
                  edit_goal_preset, color_grade_preset, enable_denoise, enable_stabilize, auto_remove_silence, edit_audio_mode, subtitle_style,
                  avatar_type, avatar_id, avatar_upload_id, avatar_upload_filename, avatar_create_prompt, avatar_gender, avatar_outfit,
                  dh_scene_template, dh_backdrop_mode, dh_scene_prompt, dh_framing, dh_render_engine, dh_quality, dh_speech_speed,
+                 dh_mode, dance_motion_id, dance_stage_template, dance_camera_mode, dance_enable_physics,
+                 dance_bgm_upload_id, dance_bgm_filename, dance_bgm_url, dance_max_duration_sec,
                  status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)
                 """,
                 (
                     pid,
@@ -450,6 +470,15 @@ class Database:
                     dh_render_engine,
                     dh_quality,
                     float(dh_speech_speed or 1.0),
+                    dh_mode or "speech",
+                    dance_motion_id or "",
+                    dance_stage_template or "cyber_neon_stage",
+                    dance_camera_mode or "beat_auto",
+                    1 if dance_enable_physics else 0,
+                    dance_bgm_upload_id or "",
+                    dance_bgm_filename or "",
+                    dance_bgm_url or "",
+                    float(dance_max_duration_sec or 15.0),
                     now,
                     now,
                 ),
@@ -548,6 +577,15 @@ class Database:
             "dh_render_engine",
             "dh_quality",
             "dh_speech_speed",
+            "dh_mode",
+            "dance_motion_id",
+            "dance_stage_template",
+            "dance_camera_mode",
+            "dance_enable_physics",
+            "dance_bgm_upload_id",
+            "dance_bgm_filename",
+            "dance_bgm_url",
+            "dance_max_duration_sec",
             "draft_storyboard_json",
             "script_approved",
             "public_summary",
@@ -573,7 +611,7 @@ class Database:
             updates["script_approved"] = 1 if updates["script_approved"] else 0
         if "enable_subtitles" in updates:
             updates["enable_subtitles"] = 1 if updates["enable_subtitles"] else 0
-        for bcol in ("enable_denoise", "enable_stabilize", "auto_remove_silence"):
+        for bcol in ("enable_denoise", "enable_stabilize", "auto_remove_silence", "dance_enable_physics"):
             if bcol in updates:
                 updates[bcol] = 1 if updates[bcol] else 0
         updates["updated_at"] = utc_now()
@@ -661,6 +699,17 @@ class Database:
             "dh_render_engine": (row["dh_render_engine"] if "dh_render_engine" in keys else "") or "EEVEE",
             "dh_quality": (row["dh_quality"] if "dh_quality" in keys else "") or "standard",
             "dh_speech_speed": float(row["dh_speech_speed"]) if ("dh_speech_speed" in keys and row["dh_speech_speed"]) else 1.0,
+            "dh_mode": (row["dh_mode"] if "dh_mode" in keys else "") or "speech",
+            "dance_motion_id": (row["dance_motion_id"] if "dance_motion_id" in keys else "") or "",
+            "dance_stage_template": (row["dance_stage_template"] if "dance_stage_template" in keys else "") or "cyber_neon_stage",
+            "dance_camera_mode": (row["dance_camera_mode"] if "dance_camera_mode" in keys else "") or "beat_auto",
+            "dance_enable_physics": bool(row["dance_enable_physics"]) if "dance_enable_physics" in keys else True,
+            "dance_bgm_upload_id": (row["dance_bgm_upload_id"] if "dance_bgm_upload_id" in keys else "") or "",
+            "dance_bgm_filename": (row["dance_bgm_filename"] if "dance_bgm_filename" in keys else "") or "",
+            "dance_bgm_url": (row["dance_bgm_url"] if "dance_bgm_url" in keys else "") or "",
+            "dance_max_duration_sec": float(row["dance_max_duration_sec"])
+            if ("dance_max_duration_sec" in keys and row["dance_max_duration_sec"])
+            else 15.0,
             "draft_storyboard": draft_obj,
             "script_approved": bool(row["script_approved"]) if "script_approved" in keys else False,
             "public_summary": row["public_summary"] if "public_summary" in keys else "",

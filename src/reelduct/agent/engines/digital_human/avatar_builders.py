@@ -9,8 +9,11 @@ Supports broadcast-grade virtual 3D presenter characters:
 """
 from __future__ import annotations
 
+import json
 import math
+import struct
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +82,57 @@ def _extract_avatar_landmarks(arm_obj: Any, meshes: list[Any], bone_map: dict[st
     }
 
 
+def _patch_vrm_missing_license_url(src: Path) -> Path | None:
+    """Create a temporary VRM copy with a fallback `otherLicenseUrl` so headless VRM Add-on doesn't abort on 'Other' licenses."""
+    try:
+        raw = src.read_bytes()
+        if len(raw) < 28 or raw[:4] != b"glTF":
+            return None
+        version, _total_len = struct.unpack_from("<II", raw, 4)
+        if version != 2:
+            return None
+        json_len, json_type = struct.unpack_from("<I4s", raw, 12)
+        if json_type != b"JSON" or 20 + json_len > len(raw):
+            return None
+        doc = json.loads(raw[20 : 20 + json_len].decode("utf-8"))
+        exts = doc.get("extensions") or {}
+        patched = False
+        vrm0_meta = (exts.get("VRM") or {}).get("meta")
+        if isinstance(vrm0_meta, dict) and not vrm0_meta.get("otherLicenseUrl"):
+            vrm0_meta["otherLicenseUrl"] = "https://vrm.dev/"
+            if str(vrm0_meta.get("licenseName") or "").lower() == "other":
+                vrm0_meta["licenseName"] = "CC_BY"
+            patched = True
+        vrm1_meta = (exts.get("VRMC_vrm") or {}).get("meta")
+        if isinstance(vrm1_meta, dict) and not vrm1_meta.get("otherLicenseUrl"):
+            vrm1_meta["otherLicenseUrl"] = "https://vrm.dev/"
+            patched = True
+        if not patched:
+            return None
+        new_json = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        pad = (-len(new_json)) % 4
+        if pad:
+            new_json += b" " * pad
+        rest = raw[20 + json_len :]
+        out_bytes = (
+            b"glTF"
+            + struct.pack("<III4s", 2, 12 + 8 + len(new_json) + len(rest), len(new_json), b"JSON")
+            + new_json
+            + rest
+        )
+        fd, tmp_name = tempfile.mkstemp(prefix="rd_vrm_patched_", suffix=".vrm")
+        Path(tmp_name).write_bytes(out_bytes)
+        try:
+            import os
+
+            os.close(fd)
+        except Exception:
+            pass
+        return Path(tmp_name)
+    except Exception:
+        return None
+
+
 # ------------------------------------ VRoid .vrm / Custom .glb/.fbx Import
 def import_vrm_or_glb_avatar(
     *,
@@ -88,7 +142,7 @@ def import_vrm_or_glb_avatar(
     target_height_m: float = 0.0,
     collection_name: str = "",
 ) -> dict[str, Any]:
-    """Import a `.vrm` (0.0 or 1.0 via VRM Add-on), `.glb`/`.gltf`, or `.fbx` avatar and normalize it for Reelduct.
+    """Import a `.vrm` (0.0 or 1.0 via VRM Add-on), `.pmx`, `.glb`/`.gltf`, or `.fbx` avatar and normalize it for Reelduct.
 
     Normalizes orientation (`-Y` forward toward camera, `Z=0` feet), packs embedded textures, removes
     stray cameras/lights, and returns exact rig profile + landmarks for `studio_builder` & `rig_adapters`.
@@ -106,34 +160,57 @@ def import_vrm_or_glb_avatar(
         if not hasattr(bpy.ops.import_scene, "vrm"):
             raise RuntimeError("VRM 扩展未启用，无法导入 .vrm 文件（请确认 BLENDER_USER_RESOURCES 已配置）")
         bpy.ops.import_scene.vrm(filepath=str(src))
+        # Headless Blender VRM Add-on aborts silently when `licenseName == "Other"` lacks `otherLicenseUrl`.
+        if not (set(bpy.data.objects.keys()) - before_objs):
+            patched_vrm = _patch_vrm_missing_license_url(src)
+            if patched_vrm is not None:
+                try:
+                    bpy.ops.import_scene.vrm(filepath=str(patched_vrm))
+                finally:
+                    patched_vrm.unlink(missing_ok=True)
+        if not (set(bpy.data.objects.keys()) - before_objs):
+            # Final fallback: VRM is a valid GLB 2.0 container
+            bpy.ops.import_scene.gltf(filepath=str(src))
+    elif ext == ".pmx":
+        if not hasattr(bpy.ops, "mmd_tools") or not hasattr(bpy.ops.mmd_tools, "import_model"):
+            raise RuntimeError("MMD Tools v4.x 扩展未安装或未启用，无法导入 .pmx 模型")
+        bpy.ops.mmd_tools.import_model(filepath=str(src), scale=0.08, clean_model=True, remove_doubles=False)
     elif ext in (".glb", ".gltf"):
         bpy.ops.import_scene.gltf(filepath=str(src))
     elif ext == ".fbx":
         bpy.ops.import_scene.fbx(filepath=str(src))
     else:
-        raise ValueError(f"不支持的数字人资产格式: {ext}（支持 .vrm / .glb / .gltf / .fbx）")
+        raise ValueError(f"不支持的数字人资产格式: {ext}（支持 .vrm / .pmx / .glb / .gltf / .fbx）")
 
     imported = [bpy.data.objects[n] for n in bpy.data.objects.keys() if n not in before_objs]
 
-    # Remove stray cameras/lights/colliders imported alongside third-party models
+    # Hide collider / rigidbody / joint helper empties from render cleanly
     keep_objs: list[Any] = []
     for obj in imported:
         if obj.type in ("CAMERA", "LIGHT"):
             bpy.data.objects.remove(obj, do_unlink=True)
             continue
-        if obj.type == "EMPTY" and "collider" in obj.name.lower():
-            # Hide spring-bone collider empties cleanly in viewport/render
+        low = obj.name.lower()
+        if obj.type == "EMPTY" and ("collider" in low or "joint" in low or "rigid" in low):
+            obj.hide_render = True
+            obj.hide_viewport = True
+        if obj.type == "MESH" and ("rigidbody" in low or low.startswith("rigidbodies") or low.startswith("joints")):
             obj.hide_render = True
             obj.hide_viewport = True
         keep_objs.append(obj)
 
     arm_obj = next((o for o in keep_objs if o.type == "ARMATURE"), None)
-    meshes = [o for o in keep_objs if o.type == "MESH"]
+    meshes = [o for o in keep_objs if o.type == "MESH" and not o.hide_render]
     if arm_obj is None:
         raise RuntimeError(f"导入的模型 {src.name} 中未包含可用骨骼 (Armature)")
 
-    # Rename armature clearly with avatar_id while preserving internal VRM mesh names (VRM expression binds reference mesh names!)
-    arm_obj.name = f"VRM_Rig_{avatar_id}" if ext == ".vrm" else f"Custom_Rig_{avatar_id}"
+    # Rename armature clearly with avatar_id while preserving internal VRM/PMX mesh names
+    if ext == ".vrm":
+        arm_obj.name = f"VRM_Rig_{avatar_id}"
+    elif ext == ".pmx":
+        arm_obj.name = f"PMX_Rig_{avatar_id}"
+    else:
+        arm_obj.name = f"Custom_Rig_{avatar_id}"
 
     # Normalize scale if target_height_m requested or model is wildly off-scale (e.g., cm -> m)
     bpy.context.view_layer.update()

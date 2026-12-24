@@ -236,6 +236,22 @@ async def upload_custom_avatar(
     return info
 
 
+@router.post("/uploads/audio")
+async def upload_bgm_audio(
+    request: Request,
+    file: UploadFile = File(...),
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    storage = request.app.state.storage
+    try:
+        info = await storage.save_audio_upload(file)
+    except ValueError as exc:
+        msg = str(exc)
+        status = 413 if "超过大小限制" in msg else 400
+        raise HTTPException(status_code=status, detail=msg) from exc
+    return info
+
+
 @router.get("/nodes")
 async def list_nodes(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
     return {"nodes": request.app.state.db.list_nodes()}
@@ -321,6 +337,15 @@ async def create_project(
         dh_render_engine=opts.dh_render_engine,
         dh_quality=opts.dh_quality,
         dh_speech_speed=opts.dh_speech_speed,
+        dh_mode=opts.dh_mode,
+        dance_motion_id=opts.dance_motion_id,
+        dance_stage_template=opts.dance_stage_template,
+        dance_camera_mode=opts.dance_camera_mode,
+        dance_enable_physics=opts.dance_enable_physics,
+        dance_bgm_upload_id=opts.dance_bgm_upload_id,
+        dance_bgm_filename=opts.dance_bgm_filename,
+        dance_bgm_url=opts.dance_bgm_url,
+        dance_max_duration_sec=opts.dance_max_duration_sec,
     )
     run = db.create_run(
         project_id=project["id"],
@@ -486,6 +511,15 @@ async def approve_script_and_render(
         dh_render_engine=project.get("dh_render_engine") or "EEVEE",
         dh_quality=project.get("dh_quality") or "standard",
         dh_speech_speed=project.get("dh_speech_speed") or 1.0,
+        dh_mode=project.get("dh_mode") or "speech",
+        dance_motion_id=project.get("dance_motion_id") or "",
+        dance_stage_template=project.get("dance_stage_template") or "cyber_neon_stage",
+        dance_camera_mode=project.get("dance_camera_mode") or "beat_auto",
+        dance_enable_physics=project.get("dance_enable_physics", True),
+        dance_bgm_upload_id=project.get("dance_bgm_upload_id") or "",
+        dance_bgm_filename=project.get("dance_bgm_filename") or "",
+        dance_bgm_url=project.get("dance_bgm_url") or "",
+        dance_max_duration_sec=project.get("dance_max_duration_sec") or 15.0,
     )
     if project["paradigm"] == "video_editing":
         if not opts.source_url and project.get("source_url"):
@@ -552,6 +586,15 @@ async def approve_script_and_render(
         dh_render_engine=opts.dh_render_engine,
         dh_quality=opts.dh_quality,
         dh_speech_speed=opts.dh_speech_speed,
+        dh_mode=opts.dh_mode,
+        dance_motion_id=opts.dance_motion_id,
+        dance_stage_template=opts.dance_stage_template,
+        dance_camera_mode=opts.dance_camera_mode,
+        dance_enable_physics=opts.dance_enable_physics,
+        dance_bgm_upload_id=opts.dance_bgm_upload_id,
+        dance_bgm_filename=opts.dance_bgm_filename,
+        dance_bgm_url=opts.dance_bgm_url,
+        dance_max_duration_sec=opts.dance_max_duration_sec,
     )
     prompt_text = body.note.strip() or (
         "已审批多模态分镜脚本，请按已锁定分镜调用视频生成模型渲染并封装高清成片。"
@@ -666,6 +709,15 @@ async def send_followup(
         dh_render_engine=project.get("dh_render_engine") or "EEVEE",
         dh_quality=project.get("dh_quality") or "standard",
         dh_speech_speed=project.get("dh_speech_speed") or 1.0,
+        dh_mode=project.get("dh_mode") or "speech",
+        dance_motion_id=project.get("dance_motion_id") or "",
+        dance_stage_template=project.get("dance_stage_template") or "cyber_neon_stage",
+        dance_camera_mode=project.get("dance_camera_mode") or "beat_auto",
+        dance_enable_physics=project.get("dance_enable_physics", True),
+        dance_bgm_upload_id=project.get("dance_bgm_upload_id") or "",
+        dance_bgm_filename=project.get("dance_bgm_filename") or "",
+        dance_bgm_url=project.get("dance_bgm_url") or "",
+        dance_max_duration_sec=project.get("dance_max_duration_sec") or 15.0,
     )
     if project["paradigm"] == "video_editing":
         if not opts.source_url and project.get("source_url"):
@@ -728,6 +780,15 @@ async def send_followup(
         dh_render_engine=opts.dh_render_engine,
         dh_quality=opts.dh_quality,
         dh_speech_speed=opts.dh_speech_speed,
+        dh_mode=opts.dh_mode,
+        dance_motion_id=opts.dance_motion_id,
+        dance_stage_template=opts.dance_stage_template,
+        dance_camera_mode=opts.dance_camera_mode,
+        dance_enable_physics=opts.dance_enable_physics,
+        dance_bgm_upload_id=opts.dance_bgm_upload_id,
+        dance_bgm_filename=opts.dance_bgm_filename,
+        dance_bgm_url=opts.dance_bgm_url,
+        dance_max_duration_sec=opts.dance_max_duration_sec,
     )
     run = db.create_run(
         project_id=project_id,

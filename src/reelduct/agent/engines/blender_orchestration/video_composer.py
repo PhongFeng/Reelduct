@@ -171,6 +171,7 @@ def compose_blender_video(
     height: int = 720,
     aspect_ratio: AspectRatio = "16:9",
     burn_subtitles: bool = True,
+    bgm_path: Path | None = None,
     env: dict[str, str] | None = None,
 ) -> QCReport:
     """Assemble Blender PNG frames + aligned Qwen3-TTS audio tracks + ASS subtitles into final MP4."""
@@ -203,6 +204,7 @@ def compose_blender_video(
     valid_tracks = [
         tr for tr in audio_tracks if tr.get("wav_path") and Path(str(tr["wav_path"])).is_file()
     ]
+    has_bgm = bool(bgm_path and bgm_path.is_file() and bgm_path.stat().st_size > 1000)
     max_audio_end = max(
         (float(tr.get("start_sec") or 0.0) + float(tr.get("duration_sec") or 0.0) for tr in valid_tracks),
         default=0.0,
@@ -237,8 +239,13 @@ def compose_blender_video(
     for tr in valid_tracks:
         cmd.extend(["-i", str(tr["wav_path"])])
 
+    bgm_input_idx: int | None = None
+    if has_bgm and bgm_path is not None:
+        bgm_input_idx = 1 + len(valid_tracks)
+        cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
+
     # Always include a clean stereo silent bed so audio stream is guaranteed and spans full duration
-    silent_input_idx = 1 + len(valid_tracks)
+    silent_input_idx = 1 + len(valid_tracks) + (1 if bgm_input_idx is not None else 0)
     cmd.extend(["-f", "lavfi", "-t", f"{total_dur + 0.25:.3f}", "-i", "anullsrc=r=44100:cl=stereo"])
 
     # Video filtergraph: normalize resolution/SAR + pad tail if audio slightly exceeds frame count + subtitles
@@ -272,6 +279,14 @@ def compose_blender_video(
         a_parts.append(
             f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=longest:dropout_transition=0:normalize=0,"
             f"highpass=f=70,loudnorm=I=-16:TP=-1.5:LRA=9[aout]"
+        )
+    elif bgm_input_idx is not None:
+        fade_start = max(0.0, total_dur - 0.65)
+        a_parts.append(
+            f"[{bgm_input_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+            f"atrim=0:{total_dur:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=out:st={fade_start:.3f}:d=0.65,"
+            f"loudnorm=I=-14:TP=-1.0:LRA=11[aout]"
         )
     else:
         a_parts.append(f"[{silent_input_idx}:a]anull[aout]")

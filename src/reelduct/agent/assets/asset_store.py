@@ -57,6 +57,7 @@ CATEGORY_DEFAULT_PARADIGMS: dict[str, list[str]] = {
     "scene_3d": ["agent_orchestration"],
     "prop": ["agent_orchestration", "digital_human"],
     "hdri": ["agent_orchestration", "digital_human"],
+    "motion": ["digital_human", "agent_orchestration"],
 }
 
 
@@ -254,7 +255,17 @@ class UnifiedAssetStore:
                     primary_p = next(
                         (
                             child / fn
-                            for fn in ("asset.blend", "character.blend", "model.glb", "env.exr", "env.hdr", "backdrop.png")
+                            for fn in (
+                                "asset.blend",
+                                "character.blend",
+                                "model.glb",
+                                "motion.bvh",
+                                "motion.fbx",
+                                "motion.vmd",
+                                "env.exr",
+                                "env.hdr",
+                                "backdrop.png",
+                            )
                             if (child / fn).is_file()
                         ),
                         None,
@@ -263,6 +274,15 @@ class UnifiedAssetStore:
                         continue
                     seen_ids.add(aid)
                     preview_p = child / "preview.jpg"
+                    bgm_p = next((child / fn for fn in ("bgm.mp3", "bgm.wav", "bgm.m4a") if (child / fn).is_file()), None)
+                    extra_meta = dict(meta.get("meta") if isinstance(meta.get("meta"), dict) else {})
+                    if category == "motion":
+                        for mk in ("bpm", "duration_sec", "frames", "fps", "beats_sec", "mocap_backend"):
+                            if mk in meta and mk not in extra_meta:
+                                extra_meta[mk] = meta[mk]
+                        extra_meta["has_bgm"] = bool(bgm_p)
+                        if bgm_p:
+                            extra_meta["bgm_path"] = str(bgm_p)
                     records.append(
                         {
                             "id": aid,
@@ -284,7 +304,7 @@ class UnifiedAssetStore:
                             "node_id": node_id,
                             "primary_path": str(primary_p),
                             "preview_path": str(preview_p) if preview_p.is_file() else "",
-                            "meta": meta.get("meta") if isinstance(meta.get("meta"), dict) else {},
+                            "meta": extra_meta,
                         }
                     )
 

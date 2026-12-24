@@ -25,6 +25,7 @@ except ImportError:  # pragma: no cover - compatibility with mcp 1.x
 from mcp.types import ImageContent, TextContent
 
 from reelduct.agent.assets.asset_store import UnifiedAssetStore
+from reelduct.agent.assets.video_to_bvh import detect_audio_beats
 from reelduct.agent.engines.blender_orchestration.concept_image_client import ConceptImageClient
 from reelduct.agent.engines.blender_orchestration.mcp_server import BlenderRpcClient
 from reelduct.agent.engines.blender_orchestration.video_composer import compose_blender_video
@@ -247,8 +248,148 @@ def create_digital_human_mcp_server(
 
     @mcp.tool()
     async def dh_list_avatars() -> str:
-        """List all reusable VRoid / virtual digital human avatar assets stored in `~/Reelduct/avatars/`."""
+        """List all reusable VRoid / PMX / virtual digital human avatar assets stored in `~/Reelduct/avatars/`."""
         return json.dumps([a.model_dump() for a in store.list_avatars()], ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_list_dance_motions() -> str:
+        """List all reusable 3D dance motion capture assets (`category='motion'`, .bvh/.fbx/.vmd) in the Unified Asset Library."""
+        motions = [a for a in unified_store.scan_all_assets() if a.get("category") == "motion"]
+        compact = [
+            {
+                "id": m["id"],
+                "name": m["name"],
+                "summary": m["summary"],
+                "file_format": m["file_format"],
+                "bpm": (m.get("meta") or {}).get("bpm", 120.0),
+                "duration_sec": (m.get("meta") or {}).get("duration_sec", 0.0),
+                "has_bgm": bool((m.get("meta") or {}).get("has_bgm")),
+            }
+            for m in motions
+        ]
+        return json.dumps(compact, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_apply_dance_motion_and_physics(
+        motion_id: str = "",
+        max_duration_sec: float = 0.0,
+        enable_physics: bool = True,
+        armature_name: str = "",
+    ) -> str:
+        """Retarget a reusable 3D dance motion (.bvh/.fbx/.vmd) onto the loaded avatar's full 22-bone body, bake hair/skirt physics & idol stage expressions."""
+        cfg = _load_cfg()
+        fps = int(cfg.get("fps") or 24)
+        mid = motion_id.strip() or str(cfg.get("dance_motion_id") or "").strip()
+        rec = unified_store.resolve_asset(mid) if mid else None
+        if rec is None or rec.get("category") != "motion":
+            all_m = [a for a in unified_store.scan_all_assets() if a.get("category") == "motion"]
+            if not all_m:
+                raise FileNotFoundError("资产库中尚无舞蹈动作 (motion) 资产，请先在资产库上传 .bvh/.fbx/.vmd 或从舞蹈视频提取舞步")
+            rec = all_m[0]
+        dur_cap = float(max_duration_sec) if float(max_duration_sec) > 1.0 else float(cfg.get("dance_max_duration_sec") or 15.0)
+        meta = rec.get("meta") or {}
+        bgm_local = str(cfg.get("dance_bgm_local_path") or meta.get("bgm_path") or "").strip()
+        beats_sec = list(meta.get("beats_sec") or [])
+        if not beats_sec and bgm_local and Path(bgm_local).is_file():
+            binfo = await asyncio.to_thread(detect_audio_beats, Path(bgm_local), duration_sec=dur_cap)
+            beats_sec = list(binfo.get("beats_sec") or [])
+
+        _emit_event(
+            "baking",
+            "blender",
+            f"全身 22 骨舞蹈重定向与发裙物理烘焙 · {rec['name']}",
+            f"motion={rec['id']} (.{rec['file_format']}) · physics={enable_physics} · max={dur_cap:.0f}s",
+            0.46,
+        )
+        res = await rpc.call(
+            "dh_apply_dance_motion",
+            {
+                "motion_path": rec["primary_path"],
+                "armature_name": armature_name,
+                "fps": fps,
+                "max_duration_sec": dur_cap,
+                "enable_physics": bool(enable_physics),
+                "beats_sec": beats_sec,
+            },
+            timeout=240.0,
+        )
+        # Persist audio/dance manifest so `dh_render_and_compose` knows exact total_frames + BGM + audit_frames
+        f0, f1 = int(res["frame_start"]), int(res["frame_end"])
+        audit = [max(f0, int(round(f0 + (f1 - f0) * p))) for p in (0.05, 0.22, 0.40, 0.58, 0.76, 0.94)]
+        manifest = {
+            "fps": fps,
+            "tracks": [],
+            "bgm_path": bgm_local,
+            "beats_sec": beats_sec,
+            "total_frames": f1,
+            "motion_id": rec["id"],
+        }
+        manifest_file.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        timeline_file.write_text(
+            json.dumps(
+                {
+                    "total_frames": f1,
+                    "audit_frames": audit,
+                    "audit_labels": ["开场", "律动1", "律动2", "副歌", "高潮", "收尾"],
+                    "beats_sec": beats_sec,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return json.dumps({**res, "motion_id": rec["id"], "motion_name": rec["name"], "bgm_path": bgm_local, "audit_frames": audit}, ensure_ascii=False, indent=2)
+
+    @mcp.tool()
+    async def dh_setup_dance_stage(
+        stage_template: str = "",
+        camera_mode: str = "",
+        render_engine: str = "",
+        avatar_height: float = 1.60,
+    ) -> str:
+        """Assemble a true 3D music-reactive dance stage (reflective floor, neon/golden/white lighting, 5.3 Fog Glow) and BPM-synced multi-camera timeline cuts."""
+        cfg = _load_cfg()
+        width = int(cfg.get("width") or 1280)
+        height = int(cfg.get("height") or 720)
+        fps = int(cfg.get("fps") or 24)
+        samples = int(cfg.get("render_samples") or 24)
+        aspect_ratio = str(cfg.get("aspect_ratio") or "16:9")
+        tmpl = stage_template.strip() or str(cfg.get("dance_stage_template") or "cyber_neon_stage")
+        cam_m = camera_mode.strip() or str(cfg.get("dance_camera_mode") or "beat_auto")
+        eng = render_engine.strip().upper() or str(cfg.get("dh_render_engine") or "EEVEE").upper()
+
+        mf = json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.is_file() else {}
+        beats_sec = list(mf.get("beats_sec") or [])
+        bgm_local = str(mf.get("bgm_path") or cfg.get("dance_bgm_local_path") or "").strip()
+        if not beats_sec and bgm_local and Path(bgm_local).is_file():
+            binfo = await asyncio.to_thread(detect_audio_beats, Path(bgm_local))
+            beats_sec = list(binfo.get("beats_sec") or [])
+
+        _emit_event(
+            "modeling",
+            "blender",
+            f"搭建 3D 歌舞舞台与节拍运镜 · {tmpl}",
+            f"运镜={cam_m} · 引擎={eng} Metal · {len(beats_sec)} 个节拍锚点",
+            0.58,
+        )
+        res = await rpc.call(
+            "dh_setup_dance_stage",
+            {
+                "stage_template": tmpl,
+                "camera_mode": cam_m,
+                "hdri_dir": str(resolved_hdri),
+                "render_engine": eng,
+                "width": width,
+                "height": height,
+                "fps": fps,
+                "samples": samples,
+                "aspect_ratio": aspect_ratio,
+                "beats_sec": beats_sec,
+                "avatar_height": float(avatar_height),
+            },
+            timeout=90.0,
+        )
+        return json.dumps(res, ensure_ascii=False, indent=2)
 
     @mcp.tool()
     async def dh_import_avatar_asset(
@@ -779,9 +920,12 @@ def create_digital_human_mcp_server(
             stop_mon.set()
             await asyncio.gather(mon_task, return_exceptions=True)
 
-        _emit_event("rendering", "render", "FFmpeg 音画与中文精准字幕封装", "合成 PNG 帧序列 + Qwen3-TTS 声纹配音 + -16 LUFS 响度归一", 0.94)
+        _emit_event("rendering", "render", "FFmpeg 音画封装", "合成 PNG 帧序列 + 音乐/语音响度归一", 0.94)
         out_video = ws / "out" / "final.mp4"
         out_poster = ws / "out" / "poster.jpg"
+        bgm_raw = str(manifest.get("bgm_path") or cfg.get("dance_bgm_local_path") or "").strip()
+        bgm_p = Path(bgm_raw) if (bgm_raw and Path(bgm_raw).is_file()) else None
+        is_dance_mode = str(cfg.get("dh_mode") or "speech") == "dance"
         qc = await asyncio.to_thread(
             compose_blender_video,
             frames_dir=ws / "frames",
@@ -792,7 +936,8 @@ def create_digital_human_mcp_server(
             width=width,
             height=height,
             aspect_ratio=aspect_ratio,  # type: ignore[arg-type]
-            burn_subtitles=bool(burn_subtitles and cfg.get("enable_subtitles", True)),
+            burn_subtitles=bool(burn_subtitles and cfg.get("enable_subtitles", True) and not is_dance_mode),
+            bgm_path=bgm_p,
         )
         (ws / "out" / "qc.json").write_text(qc.model_dump_json(indent=2), encoding="utf-8")
         _emit_event(

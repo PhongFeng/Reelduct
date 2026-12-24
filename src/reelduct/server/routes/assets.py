@@ -21,6 +21,7 @@ CATEGORY_DEFAULT_PARADIGMS: dict[str, list[str]] = {
     "scene_3d": ["agent_orchestration"],
     "prop": ["agent_orchestration", "digital_human"],
     "hdri": ["agent_orchestration", "digital_human"],
+    "motion": ["digital_human", "agent_orchestration"],
 }
 
 
@@ -65,6 +66,20 @@ class UpdateAssetRequest(BaseModel):
     summary: str | None = Field(default=None, max_length=600)
     tags: list[str] | None = None
     default_voice: str | None = Field(default=None, max_length=40)
+
+
+class ExtractMotionFromVideoRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    source_url: str = Field(default="", max_length=2000)
+    source_upload_id: str = Field(default="", max_length=80)
+    source_filename: str = Field(default="", max_length=240)
+    downloader_plugin: str = Field(default="auto", max_length=40)
+    start_sec: float = Field(default=0.0, ge=0.0, le=600.0)
+    duration_sec: float = Field(default=12.0, ge=2.0, le=30.0)
+    target_fps: int = Field(default=24, ge=15, le=60)
+    mocap_backend: str = Field(default="mediapipe_3d", max_length=40)
+    summary: str = Field(default="", max_length=600)
+    tags: list[str] = Field(default_factory=list)
 
 
 @router.get("")
@@ -150,6 +165,7 @@ async def upload_library_asset(
         "scene_3d": "scn",
         "prop": "prp",
         "hdri": "hdri",
+        "motion": "mot",
     }
     asset_id = _slug_asset_id(prefix_map.get(category, "ast"), display_name)
     asset = db.upsert_asset(
@@ -328,6 +344,70 @@ async def extract_asset_from_project(
                 "scope": body.scope,
                 "object_names": body.object_names,
                 "collection_name": body.collection_name,
+                "summary": asset["summary"],
+                "tags": asset["tags"],
+            },
+        )
+        asset = db.update_asset(asset_id, meta={**asset["meta"], "job_id": job_id, "node_id": node_id}) or asset
+    except RuntimeError as exc:
+        db.update_asset(asset_id, status="failed", error=str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"asset": asset, "job_id": job_id}
+
+
+@router.post("/extract-motion")
+async def extract_motion_from_video(
+    body: ExtractMotionFromVideoRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    db = request.app.state.db
+    hub = request.app.state.hub
+    storage = request.app.state.storage
+    if not body.source_url.strip() and not body.source_upload_id.strip():
+        raise HTTPException(status_code=400, detail="请提供舞蹈视频链接（URL）或先上传本地舞蹈视频")
+    if body.source_upload_id.strip() and not storage.resolve_source_upload(body.source_upload_id.strip()):
+        raise HTTPException(status_code=400, detail="上传的舞蹈视频文件不存在或已过期，请重新上传")
+
+    asset_id = _slug_asset_id("mot", body.name)
+    asset = db.upsert_asset(
+        asset_id,
+        name=body.name.strip(),
+        category="motion",
+        source="extracted",
+        status="processing",
+        summary=body.summary.strip() or f"从舞蹈视频提取的 3D 骨架动作 ({body.duration_sec:.0f}s @ {body.target_fps}fps)",
+        tags=list(body.tags[:12] or ["舞蹈动捕", "视频提取"]),
+        compatible_paradigms=CATEGORY_DEFAULT_PARADIGMS["motion"],
+        file_format="bvh",
+        meta={
+            "source_url": body.source_url.strip(),
+            "source_upload_id": body.source_upload_id.strip(),
+            "start_sec": body.start_sec,
+            "duration_sec": body.duration_sec,
+            "target_fps": body.target_fps,
+            "mocap_backend": body.mocap_backend,
+            "job_title": "正在 Mac mini 下载/分析视频并提取 3D 舞蹈骨架与原声 BGM",
+        },
+    )
+    try:
+        dl_cfg = db.get_provider_setting("downloader_settings")
+        job_id, node_id = await hub.dispatch_asset_job(
+            asset_id=asset_id,
+            action="extract_motion_from_video",
+            category="motion",
+            name=body.name.strip(),
+            params={
+                "source_url": body.source_url.strip(),
+                "source_upload_id": body.source_upload_id.strip(),
+                "source_filename": body.source_filename.strip(),
+                "downloader_plugin": body.downloader_plugin.strip() or "auto",
+                "downloader_cookie": str(dl_cfg.get("cookie") or ""),
+                "downloader_ua": str(dl_cfg.get("user_agent") or ""),
+                "start_sec": float(body.start_sec),
+                "duration_sec": float(body.duration_sec),
+                "target_fps": int(body.target_fps),
+                "mocap_backend": body.mocap_backend.strip() or "mediapipe_3d",
                 "summary": asset["summary"],
                 "tags": asset["tags"],
             },

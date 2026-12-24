@@ -4,13 +4,16 @@ import {
   Check,
   ExternalLink,
   KeyRound,
+  Link2,
   Loader2,
+  Music,
   RefreshCw,
   Save,
   Search,
   Sparkles,
   Trash2,
   Upload,
+  Video,
   X,
 } from "lucide-react";
 import {
@@ -34,7 +37,7 @@ interface Props {
   nodes: ComputeNode[];
   voices: VoicePreset[];
   videoApiConfig?: VideoApiConfig;
-  initialLaunch?: { action?: "upload" | "generate"; category?: AssetCategory } | null;
+  initialLaunch?: { action?: "upload" | "generate" | "extract_motion"; category?: AssetCategory } | null;
   onConsumeLaunch?: () => void;
   onRefreshAssets: () => Promise<void>;
   onUseAssetInStudio: (asset: AssetItem) => void;
@@ -43,6 +46,7 @@ interface Props {
 
 const ALL_CATEGORIES: AssetCategory[] = [
   "avatar",
+  "motion",
   "studio_backdrop",
   "character_3d",
   "scene_3d",
@@ -63,7 +67,8 @@ const PARADIGM_SHORT: Record<string, string> = {
 };
 
 const ACCEPT_BY_CATEGORY: Record<AssetCategory, string> = {
-  avatar: ".vrm,.glb,.gltf,.fbx,.blend",
+  avatar: ".vrm,.pmx,.glb,.gltf,.fbx,.blend",
+  motion: ".bvh,.fbx,.vmd",
   character_3d: ".blend,.glb,.gltf,.fbx,.vrm",
   scene_3d: ".blend,.glb,.gltf,.fbx",
   prop: ".blend,.glb,.gltf,.fbx",
@@ -118,6 +123,20 @@ export const AssetLibraryView: React.FC<Props> = ({
   const [genCliBackend, setGenCliBackend] = useState("codex");
   const [generating, setGenerating] = useState(false);
 
+  // Extract 3D Dance Motion from Reference Video modal (Plan C)
+  const [showExtractMotion, setShowExtractMotion] = useState(false);
+  const [emSourceMode, setEmSourceMode] = useState<"url" | "upload">("url");
+  const [emName, setEmName] = useState("");
+  const [emUrl, setEmUrl] = useState("");
+  const [emUploadId, setEmUploadId] = useState("");
+  const [emUploadFilename, setEmUploadFilename] = useState("");
+  const [emUploading, setEmUploading] = useState(false);
+  const [emStartSec, setEmStartSec] = useState(0);
+  const [emDurationSec, setEmDurationSec] = useState(12);
+  const [emFps, setEmFps] = useState(24);
+  const [emSummary, setEmSummary] = useState("");
+  const [emSubmitting, setEmSubmitting] = useState(false);
+
   const hasOnlineNode = nodes.some((n) => n.online);
   const directApiConfigured = Boolean(
     videoApiConfig?.configured || nodes.some((n) => n.online && n.capabilities?.direct_video_api_configured)
@@ -137,6 +156,7 @@ export const AssetLibraryView: React.FC<Props> = ({
     }
     if (initialLaunch.action === "upload") setShowUpload(true);
     if (initialLaunch.action === "generate") setShowGenerate(true);
+    if (initialLaunch.action === "extract_motion") setShowExtractMotion(true);
     onConsumeLaunch?.();
   }, [initialLaunch, onConsumeLaunch]);
 
@@ -265,6 +285,63 @@ export const AssetLibraryView: React.FC<Props> = ({
     }
   };
 
+  const handleUploadMotionRefVideo = async (file: File) => {
+    setBannerError("");
+    setEmUploading(true);
+    try {
+      const res = await api.uploadSourceVideo(file);
+      setEmUploadId(res.upload_id);
+      setEmUploadFilename(res.filename);
+      if (!emName.trim()) {
+        setEmName(res.filename.replace(/\.[^.]+$/, "").slice(0, 32));
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "上传参考舞蹈视频失败");
+    } finally {
+      setEmUploading(false);
+    }
+  };
+
+  const handleExtractMotionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emName.trim() || emSubmitting) return;
+    if (emSourceMode === "url" && !emUrl.trim()) {
+      setBannerError("请粘贴参考舞蹈视频链接，或切换至「上传本地视频」");
+      return;
+    }
+    if (emSourceMode === "upload" && !emUploadId.trim()) {
+      setBannerError("请先选择并上传参考舞蹈视频");
+      return;
+    }
+    setBannerError("");
+    setEmSubmitting(true);
+    try {
+      await api.extractMotionFromVideo({
+        name: emName.trim(),
+        source_url: emSourceMode === "url" ? emUrl.trim() : "",
+        source_upload_id: emSourceMode === "upload" ? emUploadId.trim() : "",
+        source_filename: emSourceMode === "upload" ? emUploadFilename : "",
+        start_sec: emStartSec,
+        duration_sec: emDurationSec,
+        target_fps: emFps,
+        summary: emSummary.trim(),
+      });
+      setShowExtractMotion(false);
+      setEmName("");
+      setEmUrl("");
+      setEmUploadId("");
+      setEmUploadFilename("");
+      setEmSummary("");
+      setCatFilter("motion");
+      setBannerNotice("已派发至 Mac mini 提取 3D 舞蹈骨架（含原声 BGM 剥离与 3 联舞姿封面图），请稍候自动刷新。");
+      await onRefreshAssets();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : "派发视频提舞步任务失败");
+    } finally {
+      setEmSubmitting(false);
+    }
+  };
+
   const handleSaveDetail = async () => {
     if (!activeAsset || savingEdit) return;
     setSavingEdit(true);
@@ -330,6 +407,16 @@ export const AssetLibraryView: React.FC<Props> = ({
           >
             <RefreshCw size={14} className={syncing ? "spin" : ""} />
             {syncing ? "同步中..." : "同步节点资产"}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={!hasOnlineNode}
+            onClick={() => setShowExtractMotion(true)}
+            title="粘贴舞蹈视频链接或上传本地视频，在 Mac mini 离线提取 3D 骨架舞步与原声 BGM"
+          >
+            <Music size={14} />
+            从视频提取舞步
           </button>
           <button
             type="button"
@@ -900,6 +987,159 @@ export const AssetLibraryView: React.FC<Props> = ({
               >
                 <Check size={14} />
                 {generating ? "派发制作中..." : "开始 AI 制作并入库"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Video-to-3D Dance Motion Extractor Modal (Plan C) */}
+      {showExtractMotion && (
+        <div className="modal-backdrop" onClick={() => setShowExtractMotion(false)}>
+          <form
+            className="modal-card modal-settings"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleExtractMotionSubmit}
+          >
+            <div className="modal-settings-head">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Video size={16} color="var(--accent)" />
+                <strong style={{ fontSize: 15 }}>从舞蹈视频提取 3D 舞步 (本地 AI 动捕)</strong>
+              </div>
+              <button type="button" className="btn btn-ghost" onClick={() => setShowExtractMotion(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-settings-body">
+              <div className="settings-grid">
+                <div className="form-label settings-full">
+                  视频来源
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`filter-pill ${emSourceMode === "url" ? "active" : ""}`}
+                      onClick={() => setEmSourceMode("url")}
+                    >
+                      <Link2 size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                      粘贴视频链接 (Ghost-Downloader-3)
+                    </button>
+                    <button
+                      type="button"
+                      className={`filter-pill ${emSourceMode === "upload" ? "active" : ""}`}
+                      onClick={() => setEmSourceMode("upload")}
+                    >
+                      <Upload size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                      上传本地舞蹈视频
+                    </button>
+                  </div>
+                </div>
+
+                {emSourceMode === "url" ? (
+                  <label className="form-label settings-full">
+                    参考舞蹈视频链接（B站 / 抖音 / YouTube / 直链 MP4，请选用全身清晰可见的舞蹈画面）
+                    <input
+                      className="input"
+                      placeholder="https://..."
+                      value={emUrl}
+                      onChange={(e) => setEmUrl(e.target.value)}
+                    />
+                  </label>
+                ) : (
+                  <div className="form-label settings-full">
+                    本地参考舞蹈视频 (MP4 / MOV / MKV / WebM)
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <label className="btn" style={{ padding: "7px 12px", fontSize: 12.5, cursor: "pointer" }}>
+                        <Upload size={13} />
+                        {emUploading ? "上传中..." : emUploadId ? "重新选择视频" : "选择本地舞蹈视频"}
+                        <input
+                          type="file"
+                          accept=".mp4,.mov,.mkv,.webm,.m4v"
+                          style={{ display: "none" }}
+                          disabled={emUploading}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleUploadMotionRefVideo(f);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {emUploadId && <span className="badge badge-active">{emUploadFilename}</span>}
+                    </div>
+                  </div>
+                )}
+
+                <label className="form-label settings-full">
+                  舞步资产名称
+                  <input
+                    className="input"
+                    required
+                    placeholder="如：K-Pop 副歌热门卡点舞 / 爵士魅力扭胯"
+                    value={emName}
+                    onChange={(e) => setEmName(e.target.value)}
+                  />
+                </label>
+
+                <label className="form-label">
+                  起始截取时间 (秒)
+                  <input
+                    className="input"
+                    type="number"
+                    min={0}
+                    max={600}
+                    step={0.5}
+                    value={emStartSec}
+                    onChange={(e) => setEmStartSec(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </label>
+                <label className="form-label">
+                  截取舞步时长 (2–30 秒)
+                  <input
+                    className="input"
+                    type="number"
+                    min={2}
+                    max={30}
+                    step={1}
+                    value={emDurationSec}
+                    onChange={(e) => setEmDurationSec(Math.max(2, Math.min(30, Number(e.target.value) || 12)))}
+                  />
+                </label>
+                <label className="form-label">
+                  目标采样帧率
+                  <select className="select" value={emFps} onChange={(e) => setEmFps(Number(e.target.value))}>
+                    <option value={24}>24 fps (推荐 · 渲染极快)</option>
+                    <option value={30}>30 fps (高帧丝滑)</option>
+                  </select>
+                </label>
+                <label className="form-label">
+                  简介说明（可选）
+                  <input
+                    className="input"
+                    placeholder="如：含原声 BGM，适合霓虹赛博舞台"
+                    value={emSummary}
+                    onChange={(e) => setEmSummary(e.target.value)}
+                  />
+                </label>
+              </div>
+              <div style={{ marginTop: 10, fontSize: 12, color: "var(--muted)", lineHeight: 1.5 }}>
+                Mac mini 将离线运行 MediaPipe Pose 3D Heavy + 解析式 22 骨防滑步 IK 求解器，自动导出 <code>motion.bvh</code>、剥离原视频 BGM 音频并渲染 3 联舞姿封面图，完成后即可驱动任意 3D 虚拟偶像！
+              </div>
+            </div>
+            <div className="modal-settings-foot">
+              <button type="button" className="btn" onClick={() => setShowExtractMotion(false)}>
+                取消
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={
+                  emSubmitting ||
+                  emUploading ||
+                  !emName.trim() ||
+                  (emSourceMode === "url" ? !emUrl.trim() : !emUploadId)
+                }
+              >
+                <Music size={14} />
+                {emSubmitting ? "派发提取中..." : "开始提取 3D 舞步并入库"}
               </button>
             </div>
           </form>

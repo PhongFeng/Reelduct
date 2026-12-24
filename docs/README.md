@@ -31,6 +31,7 @@
 | [ADR-006](adr/ADR-006-gnm-v4-openxr-pca-reusable-avatars.md) | Google GNM v4 纯 NumPy 跨拓扑口型求解与资产/表演分离架构 | Accepted |
 | [ADR-007](adr/ADR-007-mpfb2-vrm-25d-virtual-studio.md) | 数字人 2.0 虚拟主播架构（VRoid .vrm + 2.5D 虚拟制片影棚）与写实轨道退场决策 | Accepted |
 | [ADR-008](adr/ADR-008-unified-asset-library.md) | 统一可视化资产库与跨范式 3D / 影棚复用架构 | Accepted |
+| [ADR-009](adr/ADR-009-virtual-idol-dance-mv-pipeline.md) | 虚拟偶像 3D 歌舞舞台与本地视频转 3D 动捕管线（方案 A + C） | Accepted |
 
 ---
 

@@ -27,7 +27,10 @@ DigitalHumanFraming = Literal["half_body", "close_up", "dynamic_multicam"]
 DigitalHumanGender = Literal["female", "male", "neutral"]
 AvatarType = Literal["vrm_virtual", "custom_upload", "gnm_legacy"]
 DigitalHumanBackdropMode = Literal["ai_virtual_studio", "full_3d"]
-AssetCategory = Literal["avatar", "character_3d", "studio_backdrop", "scene_3d", "prop", "hdri"]
+DigitalHumanMode = Literal["speech", "dance"]
+DanceStageTemplate = Literal["cyber_neon_stage", "golden_cabaret_stage", "kpop_white_cyc", "custom_3d"]
+DanceCameraMode = Literal["beat_auto", "orbit_full", "front_idol", "vmd_camera"]
+AssetCategory = Literal["avatar", "character_3d", "studio_backdrop", "scene_3d", "prop", "hdri", "motion"]
 AssetSource = Literal["builtin", "upload", "extracted", "ai_generated"]
 AssetStatus = Literal["processing", "ready", "failed"]
 AssetImageSource = Literal["auto", "token_plan", "codex_native"]
@@ -298,6 +301,16 @@ class GenerationOptions(BaseModel):
     dh_render_engine: BlenderRenderEngine = "EEVEE"
     dh_quality: BlenderQuality = "standard"
     dh_speech_speed: float = 1.0
+    # Digital human Dance MV options (Plan A + C)
+    dh_mode: DigitalHumanMode = "speech"
+    dance_motion_id: str = ""
+    dance_stage_template: DanceStageTemplate = "cyber_neon_stage"
+    dance_camera_mode: DanceCameraMode = "beat_auto"
+    dance_enable_physics: bool = True
+    dance_bgm_upload_id: str = ""
+    dance_bgm_filename: str = ""
+    dance_bgm_url: str = ""
+    dance_max_duration_sec: float = 15.0
 
     @field_validator("avatar_type", mode="before")
     @classmethod

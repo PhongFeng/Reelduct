@@ -20,11 +20,12 @@ from reelduct.agent.assets.asset_store import (
     UnifiedAssetStore,
     sanitize_asset_id,
 )
+from reelduct.agent.assets.video_to_bvh import extract_bvh_and_bgm_from_video
 from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.blender_orchestration.cli_adapters import McpServerSpec, run_orchestrator_cli
 from reelduct.agent.engines.blender_orchestration.concept_image_client import ConceptImageClient
 from reelduct.agent.engines.blender_orchestration.engine import BlenderOrchestrationEngine
-from reelduct.agent.engines.video_editing.downloaders import pull_uploaded_video
+from reelduct.agent.engines.video_editing.downloaders import DownloaderRegistry, pull_uploaded_video
 from reelduct.agent.evolution import EvolutionMemory
 from reelduct.core.protocol import (
     AssetInspectProjectCommand,
@@ -48,6 +49,26 @@ def _make_jpeg_thumb_from_image(src: Path, dest: Path, max_w: int = 960, max_h: 
         dest.parent.mkdir(parents=True, exist_ok=True)
         rgb.save(dest, format="JPEG", quality=86, optimize=True)
     return dest
+
+
+def _stitch_motion_triptych(tiles: list[dict[str, Any]], dest_jpg: Path) -> Path:
+    from PIL import Image, ImageDraw
+
+    tw, th = 320, 400
+    n = max(1, min(3, len(tiles)))
+    canvas = Image.new("RGB", (tw * n, th), (14, 18, 32))
+    draw = ImageDraw.Draw(canvas)
+    for idx, t in enumerate(tiles[:3]):
+        p = Path(str(t["path"]))
+        if p.is_file():
+            with Image.open(p) as im:
+                canvas.paste(im.convert("RGB").resize((tw, th)), (idx * tw, 0))
+        x0 = idx * tw + 8
+        draw.rectangle([x0 - 3, 8, x0 + 68, 28], fill=(10, 14, 24))
+        draw.text((x0 + 2, 11), f"F{t.get('frame', idx + 1)}", fill=(245, 248, 255))
+    dest_jpg.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(dest_jpg, format="JPEG", quality=88, optimize=True)
+    return dest_jpg
 
 
 class AssetJobRunner:
@@ -178,6 +199,34 @@ class AssetJobRunner:
                 )
             resp.raise_for_status()
 
+    def _find_preview_avatar_blend(self) -> Path | None:
+        for aid in ("vroid_ren", "vroid_sakura", "vroid_seed"):
+            cand = self.config.avatars_dir / aid / "character.blend"
+            if cand.is_file():
+                return cand
+        for p in sorted(self.config.avatars_dir.glob("*/character.blend")):
+            return p
+        return None
+
+    async def _render_motion_triptych_thumb(self, motion_path: Path, dest_jpg: Path) -> dict[str, Any]:
+        av_blend = self._find_preview_avatar_blend()
+        if not av_blend:
+            return {}
+        with tempfile.TemporaryDirectory(prefix="rd_mot_thumb_") as td:
+            res = await self._run_blender_op(
+                "render_motion_thumb",
+                {
+                    "motion_path": str(motion_path),
+                    "avatar_blend": str(av_blend),
+                    "out_dir": td,
+                },
+                timeout=120.0,
+            )
+            tiles = list(res.get("tiles") or [])
+            if tiles:
+                await asyncio.to_thread(_stitch_motion_triptych, tiles, dest_jpg)
+            return res
+
     async def sync_catalog(self) -> int:
         """Ensure every local asset has a crisp thumbnail, then sync catalog + thumbs to cloud."""
         records = self.store.scan_all_assets(node_id=self.config.node_id)
@@ -201,6 +250,10 @@ class AssetJobRunner:
                         )
                         await self._run_blender_op("render_hdri_thumb", {"hdri_path": str(primary), "out_jpg": str(dest)}, timeout=90.0)
                         thumb_p = dest
+                    elif cat == "motion":
+                        dest = primary.parent / "preview.jpg"
+                        await self._render_motion_triptych_thumb(primary, dest)
+                        thumb_p = dest if dest.is_file() else None
                     elif primary.suffix.lower() == ".blend":
                         dest = primary.parent / "preview.jpg"
                         await self._run_blender_op(
@@ -309,6 +362,14 @@ class AssetJobRunner:
                 )
                 return
 
+            if cmd.action == "extract_motion_from_video":
+                rec, thumb_p = await self._do_extract_motion_from_video(cmd, emit_job)
+                await self._upload_asset_sync(rec, thumb_p)
+                await send(
+                    AssetJobResultMessage(job_id=cmd.job_id, asset_id=cmd.asset_id, ok=True, status="ready", asset_meta=rec).model_dump_json()
+                )
+                return
+
             raise ValueError(f"Unsupported asset action: {cmd.action}")
         except Exception as exc:
             logger.exception("Asset job %s (%s) failed", cmd.job_id, cmd.action)
@@ -364,6 +425,16 @@ class AssetJobRunner:
                 await self._run_blender_op("render_hdri_thumb", {"hdri_path": str(hdri_dest), "out_jpg": str(thumb_p)}, timeout=90.0)
                 file_format = hdri_dest.suffix.lstrip(".")
                 file_size = hdri_dest.stat().st_size
+            elif cat == "motion":
+                mot_ext = ext if ext in (".bvh", ".fbx", ".vmd") else ".bvh"
+                mot_dest = dest_dir / f"motion{mot_ext}"
+                shutil.copy2(src_path, mot_dest)
+                await emit_job("thumbnail", "渲染 3 联舞姿动态封面图", mot_dest.name, 0.68)
+                t_info = await self._render_motion_triptych_thumb(mot_dest, thumb_p)
+                file_format = mot_ext.lstrip(".")
+                file_size = mot_dest.stat().st_size
+                cmd.params["duration_sec"] = t_info.get("duration_sec")
+                cmd.params["frames"] = t_info.get("total_frames")
             else:
                 blend_dest = dest_dir / ("character.blend" if cat == "avatar" else "asset.blend")
                 await emit_job("normalizing", "Blender 5.3 归一化朝向、接地并渲染定妆照", filename, 0.55)
@@ -393,6 +464,8 @@ class AssetJobRunner:
                     "rig_profile": rig_profile,
                     "gender": str(cmd.params.get("gender") or ""),
                     "default_voice": str(cmd.params.get("default_voice") or ("Serena" if cat == "avatar" else "")),
+                    "duration_sec": cmd.params.get("duration_sec"),
+                    "frames": cmd.params.get("frames"),
                     "compatible_paradigms": CATEGORY_DEFAULT_PARADIGMS.get(cat, ["agent_orchestration"]),
                 },
             )
@@ -405,6 +478,119 @@ class AssetJobRunner:
                 "rig_profile": rig_profile,
                 "file_format": file_format,
                 "file_size_bytes": file_size,
+            }
+            return rec, thumb_p
+        finally:
+            shutil.rmtree(dl_dir, ignore_errors=True)
+
+    async def _do_extract_motion_from_video(self, cmd: AssetJobDispatchCommand, emit_job: Any) -> tuple[dict[str, Any], Path]:
+        aid = sanitize_asset_id(cmd.asset_id)
+        source_url = str(cmd.params.get("source_url") or "").strip()
+        source_upload_id = str(cmd.params.get("source_upload_id") or "").strip()
+        source_filename = str(cmd.params.get("source_filename") or f"{aid}.mp4").strip()
+        plugin_id = str(cmd.params.get("downloader_plugin") or "auto").strip()
+        start_sec = float(cmd.params.get("start_sec") or 0.0)
+        duration_sec = float(cmd.params.get("duration_sec") or 12.0)
+        target_fps = int(cmd.params.get("target_fps") or 24)
+
+        dest_dir = self.store.asset_dir("motion", aid)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dl_dir = dest_dir / "_video_src"
+        dl_dir.mkdir(parents=True, exist_ok=True)
+
+        async def _noop_emit(*_a: Any, **_kw: Any) -> None:
+            return None
+
+        try:
+            if source_upload_id:
+                await emit_job("downloading", "从云端拉取参考舞蹈视频", source_filename, 0.15)
+                dl_res = await pull_uploaded_video(
+                    config=self.config,
+                    upload_id=source_upload_id,
+                    dest_dir=dl_dir,
+                    filename_hint=source_filename,
+                    emit=_noop_emit,
+                    cancel_event=asyncio.Event(),
+                )
+                video_path = dl_res.local_path
+            elif source_url:
+                await emit_job("downloading", "通过下载插件拉取参考舞蹈视频", source_url[:100], 0.15)
+                reg = DownloaderRegistry()
+                dl_res = await reg.download(
+                    url=source_url,
+                    dest_dir=dl_dir,
+                    plugin_id=plugin_id,
+                    env=self.config.build_env(),
+                    emit=_noop_emit,
+                    cancel_event=asyncio.Event(),
+                    cookie=str(cmd.params.get("downloader_cookie") or ""),
+                    user_agent=str(cmd.params.get("downloader_ua") or ""),
+                )
+                video_path = dl_res.local_path
+            else:
+                raise ValueError("缺少参考舞蹈视频链接或上传文件")
+
+            model_task = self.config.agent_home / "cache" / "mocap" / "pose_landmarker_heavy.task"
+            bvh_dest = dest_dir / "motion.bvh"
+            bgm_dest = dest_dir / "bgm.mp3"
+            thumb_p = dest_dir / "preview.jpg"
+
+            await emit_job(
+                "analyzing",
+                "Apple Silicon 本地提取 3D 舞蹈骨骼 (MediaPipe 3D + 解析 IK)",
+                f"片段 {start_sec:.1f}s + {duration_sec:.1f}s @ {target_fps}fps",
+                0.42,
+            )
+            info = await asyncio.to_thread(
+                extract_bvh_and_bgm_from_video,
+                video_path=video_path,
+                dest_bvh=bvh_dest,
+                dest_bgm=bgm_dest,
+                model_task_path=model_task,
+                start_sec=start_sec,
+                duration_sec=duration_sec,
+                target_fps=target_fps,
+            )
+
+            await emit_job("thumbnail", "渲染 3 联舞姿封面缩略图", f"{info['frames']} 帧 · {info['bpm']} BPM", 0.76)
+            await self._render_motion_triptych_thumb(bvh_dest, thumb_p)
+
+            self.store.save_asset_meta(
+                "motion",
+                aid,
+                {
+                    "name": cmd.name or aid,
+                    "source": "extracted",
+                    "summary": str(cmd.params.get("summary") or f"视频提取 3D 舞步 · {info['duration_sec']}s · {info['bpm']} BPM"),
+                    "tags": list(cmd.params.get("tags") or ["舞蹈动捕", "视频提取"]),
+                    "compatible_paradigms": CATEGORY_DEFAULT_PARADIGMS["motion"],
+                    "bpm": info["bpm"],
+                    "duration_sec": info["duration_sec"],
+                    "frames": info["frames"],
+                    "fps": info["fps"],
+                    "beats_sec": info["beats_sec"],
+                    "mocap_backend": "mediapipe_3d",
+                    "meta": {
+                        "bpm": info["bpm"],
+                        "duration_sec": info["duration_sec"],
+                        "frames": info["frames"],
+                        "fps": info["fps"],
+                        "beats_sec": info["beats_sec"],
+                        "has_bgm": info["has_bgm"],
+                        "detected_ratio": info["detected_ratio"],
+                        "mocap_backend": "mediapipe_3d",
+                    },
+                },
+            )
+            rec = self.store.resolve_asset(aid) or {
+                "id": aid,
+                "name": cmd.name or aid,
+                "category": "motion",
+                "source": "extracted",
+                "status": "ready",
+                "file_format": "bvh",
+                "file_size_bytes": bvh_dest.stat().st_size,
+                "meta": info,
             }
             return rec, thumb_p
         finally:

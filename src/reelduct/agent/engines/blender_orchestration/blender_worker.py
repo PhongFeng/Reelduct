@@ -48,6 +48,14 @@ try:
     import studio_builder as dh_studio  # noqa: E402
 except Exception:
     dh_studio = None  # type: ignore[assignment]
+try:
+    import dance_retargeter as dh_dance  # noqa: E402
+except Exception:
+    dh_dance = None  # type: ignore[assignment]
+try:
+    import dance_stage_builder as dh_dance_stage  # noqa: E402
+except Exception:
+    dh_dance_stage = None  # type: ignore[assignment]
 
 
 def _parse_args() -> argparse.Namespace:
@@ -146,6 +154,14 @@ class BlenderWorkerServer:
                 if dhk is None:
                     raise RuntimeError("gnm_blender_kit unavailable inside Blender worker")
                 return {"ok": True, "result": dhk.check_framing_and_occlusion(**params)}
+            if method == "dh_apply_dance_motion":
+                if dh_dance is None:
+                    raise RuntimeError("dance_retargeter unavailable inside Blender worker")
+                return {"ok": True, "result": dh_dance.apply_dance_motion_to_avatar(**params)}
+            if method == "dh_setup_dance_stage":
+                if dh_dance_stage is None:
+                    raise RuntimeError("dance_stage_builder unavailable inside Blender worker")
+                return {"ok": True, "result": dh_dance_stage.build_dance_stage_and_cameras(**params)}
             if method == "shutdown":
                 return {"ok": True, "result": {"shutting_down": True}}
             return {"ok": False, "error": f"Unknown method: {method}"}

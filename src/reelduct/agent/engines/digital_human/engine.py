@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from reelduct.agent.assets.asset_store import UnifiedAssetStore
+from reelduct.agent.assets.video_to_bvh import detect_audio_beats
 from reelduct.agent.config import AgentConfig
 from reelduct.agent.engines.base import EmitFn, EngineResult, VideoEngine
 from reelduct.agent.engines.blender_orchestration.cli_adapters import McpServerSpec, run_orchestrator_cli
@@ -24,11 +26,13 @@ from reelduct.agent.engines.blender_orchestration.video_composer import compose_
 from reelduct.agent.engines.digital_human.avatar_store import AvatarStore, sanitize_asset_id
 from reelduct.agent.engines.digital_human.gnm_loader import ensure_gnm_v4_weights
 from reelduct.agent.engines.digital_human.prompts import (
+    build_dance_mv_blueprint_prompt,
+    build_dance_mv_execution_prompt,
     build_digital_human_blueprint_prompt,
     build_digital_human_execution_prompt,
 )
 from reelduct.agent.engines.programmatic.qc import inspect_video_qc
-from reelduct.agent.engines.video_editing.downloaders import pull_uploaded_video
+from reelduct.agent.engines.video_editing.downloaders import DownloaderRegistry, pull_uploaded_video
 from reelduct.agent.evolution import EvolutionMemory
 from reelduct.core.models import GenerationOptions
 from reelduct.core.protocol import RunDispatchMessage
@@ -263,13 +267,28 @@ class DigitalHumanEngine(VideoEngine):
         env = self.config.build_env()
         ws = self._prepare_workspace(dispatch.project_id)
         store = AvatarStore(self.config.avatars_dir, self.config.scenes_dir)
+        unified_store = UnifiedAssetStore(
+            assets_dir=self.config.assets_dir,
+            avatars_dir=self.config.avatars_dir,
+            scenes_dir=self.config.scenes_dir,
+            hdri_dir=self.config.hdri_cache_dir,
+        )
         avatar_id = sanitize_asset_id(opts.avatar_id)
+        is_dance = opts.dh_mode == "dance"
 
         width, height = resolve_blender_dimensions(opts.aspect_ratio, opts.dh_quality)
         fps = int(opts.fps or 24)
         if fps not in (24, 25, 30):
             fps = 24
         render_samples = DH_QUALITY_SAMPLES.get(opts.dh_quality, 24)
+
+        all_motions = [a for a in unified_store.scan_all_assets() if a.get("category") == "motion"]
+        resolved_motion = (
+            next((m for m in all_motions if m["id"] == opts.dance_motion_id), None)
+            if opts.dance_motion_id
+            else None
+        ) or (all_motions[0] if all_motions else None)
+        resolved_motion_id = resolved_motion["id"] if resolved_motion else opts.dance_motion_id
 
         proj_cfg = {
             "project_id": dispatch.project_id,
@@ -290,6 +309,16 @@ class DigitalHumanEngine(VideoEngine):
             "avatar_create_prompt": opts.avatar_create_prompt,
             "avatar_gender": opts.avatar_gender,
             "avatar_outfit": opts.avatar_outfit,
+            "dh_mode": opts.dh_mode,
+            "dance_motion_id": resolved_motion_id,
+            "dance_stage_template": opts.dance_stage_template,
+            "dance_camera_mode": opts.dance_camera_mode,
+            "dance_enable_physics": opts.dance_enable_physics,
+            "dance_bgm_upload_id": opts.dance_bgm_upload_id,
+            "dance_bgm_filename": opts.dance_bgm_filename,
+            "dance_bgm_url": opts.dance_bgm_url,
+            "dance_bgm_local_path": "",
+            "dance_max_duration_sec": opts.dance_max_duration_sec,
             "dh_scene_template": opts.dh_scene_template,
             "dh_backdrop_mode": opts.dh_backdrop_mode,
             "dh_scene_prompt": opts.dh_scene_prompt,
@@ -323,11 +352,20 @@ class DigitalHumanEngine(VideoEngine):
                 except Exception:
                     existing_sb = None
 
-            prompt = build_digital_human_blueprint_prompt(
-                dispatch,
-                existing_avatars=[a.model_dump() for a in store.list_avatars()],
-                evolution_section=evolution_section,
-                existing_storyboard=existing_sb,
+            prompt = (
+                build_dance_mv_blueprint_prompt(
+                    dispatch,
+                    available_motions=all_motions,
+                    evolution_section=evolution_section,
+                    existing_storyboard=existing_sb,
+                )
+                if is_dance
+                else build_digital_human_blueprint_prompt(
+                    dispatch,
+                    existing_avatars=[a.model_dump() for a in store.list_avatars()],
+                    evolution_section=evolution_section,
+                    existing_storyboard=existing_sb,
+                )
             )
             cli_res = await run_orchestrator_cli(
                 config=self.config,
@@ -417,6 +455,43 @@ class DigitalHumanEngine(VideoEngine):
             await emit("avatar", "avatar", "校验 Google GNM v4 权重缓存", f"检查 {self.config.gnm_cache_dir}/v4_0...", 0.06, None)
             await asyncio.to_thread(ensure_gnm_v4_weights, self.config.gnm_cache_dir)
 
+        dance_bgm_local = ""
+        if is_dance:
+            bgm_dir = ws / "audio"
+            bgm_dir.mkdir(parents=True, exist_ok=True)
+            if opts.dance_bgm_upload_id.strip():
+                await emit("preparing", "tts", "拉取自定义背景音乐 (BGM)", opts.dance_bgm_filename or opts.dance_bgm_upload_id, 0.06, None)
+                dl_bgm = await pull_uploaded_video(
+                    config=self.config,
+                    upload_id=opts.dance_bgm_upload_id.strip(),
+                    dest_dir=bgm_dir,
+                    filename_hint=opts.dance_bgm_filename or f"{opts.dance_bgm_upload_id}.mp3",
+                    emit=emit,
+                    cancel_event=cancel_event,
+                )
+                dance_bgm_local = str(dl_bgm.local_path)
+            elif opts.dance_bgm_url.strip():
+                await emit("preparing", "tts", "下载背景音乐 (BGM)", opts.dance_bgm_url[:80], 0.06, None)
+                dl_bgm = await DownloaderRegistry().download(
+                    url=opts.dance_bgm_url.strip(),
+                    dest_dir=bgm_dir,
+                    plugin_id="auto",
+                    env=env,
+                    emit=emit,
+                    cancel_event=cancel_event,
+                )
+                dance_bgm_local = str(dl_bgm.local_path)
+            elif resolved_motion and (resolved_motion.get("meta") or {}).get("bgm_path"):
+                cand_bgm = Path(str((resolved_motion.get("meta") or {})["bgm_path"]))
+                if cand_bgm.is_file():
+                    dance_bgm_local = str(cand_bgm)
+            if not dance_bgm_local:
+                demo_bgm = self.config.agent_home / "cache" / "mocap" / "demo_pop_120bpm.wav"
+                if demo_bgm.is_file():
+                    dance_bgm_local = str(demo_bgm)
+            proj_cfg["dance_bgm_local_path"] = dance_bgm_local
+            (ws / "project.config.json").write_text(json.dumps(proj_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
         out_video = ws / "out" / "final.mp4"
         out_poster = ws / "out" / "poster.jpg"
         out_qc = ws / "out" / "qc.json"
@@ -499,15 +574,27 @@ class DigitalHumanEngine(VideoEngine):
                 env=mcp_env,
             )
 
-            exec_prompt = build_digital_human_execution_prompt(
-                dispatch,
-                avatar_exists=avatar_exists,
-                force_recreate_avatar=force_recreate,
-                width=width,
-                height=height,
-                fps=fps,
-                render_samples=render_samples,
-                evolution_section=evolution_section,
+            exec_prompt = (
+                build_dance_mv_execution_prompt(
+                    dispatch,
+                    width=width,
+                    height=height,
+                    fps=fps,
+                    render_samples=render_samples,
+                    resolved_motion_id=resolved_motion_id,
+                    evolution_section=evolution_section,
+                )
+                if is_dance
+                else build_digital_human_execution_prompt(
+                    dispatch,
+                    avatar_exists=avatar_exists,
+                    force_recreate_avatar=force_recreate,
+                    width=width,
+                    height=height,
+                    fps=fps,
+                    render_samples=render_samples,
+                    evolution_section=evolution_section,
+                )
             )
 
             cli_res = await run_orchestrator_cli(
@@ -558,57 +645,118 @@ class DigitalHumanEngine(VideoEngine):
                             {"asset_path": str(vrm_p), "avatar_id": avatar_id, "avatar_type": "vrm_virtual"},
                             timeout=120.0,
                         )
-                bg_p = store.get_scene_backdrop(opts.dh_scene_template) or store.get_scene_backdrop("tech_studio")
-                if bg_p and "Studio_Backdrop_Cyclorama" not in {o.get("name") for o in (scene_info.get("objects") or [])}:
-                    await rpc.call(
-                        "dh_setup_virtual_studio",
+                if is_dance and resolved_motion:
+                    beats = list((resolved_motion.get("meta") or {}).get("beats_sec") or [])
+                    if not beats and dance_bgm_local and Path(dance_bgm_local).is_file():
+                        binfo = await asyncio.to_thread(detect_audio_beats, Path(dance_bgm_local), duration_sec=opts.dance_max_duration_sec)
+                        beats = list(binfo.get("beats_sec") or [])
+                    d_ret = await rpc.call(
+                        "dh_apply_dance_motion",
                         {
-                            "template": opts.dh_scene_template if opts.dh_scene_template in ("tech_studio", "warm_office", "minimal_stage") else "tech_studio",
-                            "backdrop_image_path": str(bg_p),
+                            "motion_path": resolved_motion["primary_path"],
+                            "fps": fps,
+                            "max_duration_sec": opts.dance_max_duration_sec,
+                            "enable_physics": opts.dance_enable_physics,
+                            "beats_sec": beats,
+                        },
+                        timeout=240.0,
+                    )
+                    await rpc.call(
+                        "dh_setup_dance_stage",
+                        {
+                            "stage_template": opts.dance_stage_template,
+                            "camera_mode": opts.dance_camera_mode,
                             "hdri_dir": str(self.config.hdri_cache_dir),
                             "render_engine": opts.dh_render_engine,
                             "width": width,
                             "height": height,
                             "fps": fps,
                             "samples": render_samples,
-                            "stylized_vrm": True,
+                            "aspect_ratio": opts.aspect_ratio,
+                            "beats_sec": beats,
                         },
-                        timeout=60.0,
+                        timeout=90.0,
                     )
-                manifest = {}
-                mf_p = ws / "audio_manifest.json"
-                if mf_p.is_file():
-                    manifest = json.loads(mf_p.read_text(encoding="utf-8"))
-                tl_p = ws / "timeline.json"
-                if tl_p.is_file():
-                    await rpc.call("dh_bake_timeline", {"armature_name": "", "body_mesh_name": "", "timeline_json_path": str(tl_p)})
-                f_end = int(manifest.get("total_frames") or fps * 5)
-                await rpc.call(
-                    "render_animation",
-                    {
-                        "frame_start": 1,
-                        "frame_end": max(fps, f_end),
-                        "width": width,
-                        "height": height,
-                        "samples": render_samples,
-                        "clean_frames": True,
-                    },
-                    timeout=2400.0,
-                )
-                qc = await asyncio.to_thread(
-                    compose_blender_video,
-                    frames_dir=ws / "frames",
-                    audio_tracks=manifest.get("tracks") or [],
-                    out_video=out_video,
-                    out_poster=out_poster,
-                    fps=fps,
-                    width=width,
-                    height=height,
-                    aspect_ratio=opts.aspect_ratio,
-                    burn_subtitles=opts.enable_subtitles,
-                    env=env,
-                )
-                out_qc.write_text(qc.model_dump_json(indent=2), encoding="utf-8")
+                    f_end = int(d_ret.get("frame_end") or fps * 8)
+                    await rpc.call(
+                        "render_animation",
+                        {
+                            "frame_start": 1,
+                            "frame_end": max(fps, f_end),
+                            "width": width,
+                            "height": height,
+                            "samples": render_samples,
+                            "clean_frames": True,
+                        },
+                        timeout=2400.0,
+                    )
+                    qc = await asyncio.to_thread(
+                        compose_blender_video,
+                        frames_dir=ws / "frames",
+                        audio_tracks=[],
+                        out_video=out_video,
+                        out_poster=out_poster,
+                        fps=fps,
+                        width=width,
+                        height=height,
+                        aspect_ratio=opts.aspect_ratio,
+                        burn_subtitles=False,
+                        bgm_path=Path(dance_bgm_local) if (dance_bgm_local and Path(dance_bgm_local).is_file()) else None,
+                        env=env,
+                    )
+                    out_qc.write_text(qc.model_dump_json(indent=2), encoding="utf-8")
+                else:
+                    bg_p = store.get_scene_backdrop(opts.dh_scene_template) or store.get_scene_backdrop("tech_studio")
+                    if bg_p and "Studio_Backdrop_Cyclorama" not in {o.get("name") for o in (scene_info.get("objects") or [])}:
+                        await rpc.call(
+                            "dh_setup_virtual_studio",
+                            {
+                                "template": opts.dh_scene_template if opts.dh_scene_template in ("tech_studio", "warm_office", "minimal_stage") else "tech_studio",
+                                "backdrop_image_path": str(bg_p),
+                                "hdri_dir": str(self.config.hdri_cache_dir),
+                                "render_engine": opts.dh_render_engine,
+                                "width": width,
+                                "height": height,
+                                "fps": fps,
+                                "samples": render_samples,
+                                "stylized_vrm": True,
+                            },
+                            timeout=60.0,
+                        )
+                    manifest = {}
+                    mf_p = ws / "audio_manifest.json"
+                    if mf_p.is_file():
+                        manifest = json.loads(mf_p.read_text(encoding="utf-8"))
+                    tl_p = ws / "timeline.json"
+                    if tl_p.is_file():
+                        await rpc.call("dh_bake_timeline", {"armature_name": "", "body_mesh_name": "", "timeline_json_path": str(tl_p)})
+                    f_end = int(manifest.get("total_frames") or fps * 5)
+                    await rpc.call(
+                        "render_animation",
+                        {
+                            "frame_start": 1,
+                            "frame_end": max(fps, f_end),
+                            "width": width,
+                            "height": height,
+                            "samples": render_samples,
+                            "clean_frames": True,
+                        },
+                        timeout=2400.0,
+                    )
+                    qc = await asyncio.to_thread(
+                        compose_blender_video,
+                        frames_dir=ws / "frames",
+                        audio_tracks=manifest.get("tracks") or [],
+                        out_video=out_video,
+                        out_poster=out_poster,
+                        fps=fps,
+                        width=width,
+                        height=height,
+                        aspect_ratio=opts.aspect_ratio,
+                        burn_subtitles=opts.enable_subtitles,
+                        env=env,
+                    )
+                    out_qc.write_text(qc.model_dump_json(indent=2), encoding="utf-8")
             else:
                 qc = inspect_video_qc(
                     out_video,

@@ -112,7 +112,8 @@ export type AssetCategory =
   | "studio_backdrop"
   | "scene_3d"
   | "prop"
-  | "hdri";
+  | "hdri"
+  | "motion";
 
 export type AssetSource = "builtin" | "upload" | "extracted" | "ai_generated";
 export type AssetStatus = "ready" | "processing" | "failed";
@@ -406,6 +407,15 @@ export interface ProjectSummary {
   dh_render_engine?: "CYCLES" | "EEVEE";
   dh_quality?: "preview" | "standard" | "cinema";
   dh_speech_speed?: number;
+  dh_mode?: "speech" | "dance";
+  dance_motion_id?: string;
+  dance_stage_template?: "cyber_neon_stage" | "golden_cabaret_stage" | "kpop_white_cyc" | "custom_3d";
+  dance_camera_mode?: "beat_auto" | "orbit_full" | "front_idol" | "vmd_camera";
+  dance_enable_physics?: boolean;
+  dance_bgm_upload_id?: string;
+  dance_bgm_filename?: string;
+  dance_bgm_url?: string;
+  dance_max_duration_sec?: number;
   reference_asset_ids?: string[];
   codex_thread_id: string | null;
   agy_conversation_id?: string | null;
@@ -576,6 +586,15 @@ export interface RunOptionsPayload {
   dh_render_engine?: "CYCLES" | "EEVEE";
   dh_quality?: "preview" | "standard" | "cinema";
   dh_speech_speed?: number;
+  dh_mode?: "speech" | "dance";
+  dance_motion_id?: string;
+  dance_stage_template?: "cyber_neon_stage" | "golden_cabaret_stage" | "kpop_white_cyc" | "custom_3d";
+  dance_camera_mode?: "beat_auto" | "orbit_full" | "front_idol" | "vmd_camera";
+  dance_enable_physics?: boolean;
+  dance_bgm_upload_id?: string;
+  dance_bgm_filename?: string;
+  dance_bgm_url?: string;
+  dance_max_duration_sec?: number;
   reference_asset_ids?: string[];
 }
 
@@ -655,6 +674,26 @@ export const api = {
     const form = new FormData();
     form.append("file", file);
     const res = await fetch("/api/studio/uploads/avatar", {
+      method: "POST",
+      credentials: "same-origin",
+      body: form,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = await res.json();
+        if (body?.detail) msg = String(body.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as SourceVideoUploadResult;
+  },
+  uploadBgmAudio: async (file: File): Promise<SourceVideoUploadResult> => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/studio/uploads/audio", {
       method: "POST",
       credentials: "same-origin",
       body: form,
@@ -819,6 +858,23 @@ export const api = {
     tags?: string[];
   }) =>
     apiFetch<{ asset: AssetItem; job_id: string }>("/api/studio/assets/extract", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  extractMotionFromVideo: (payload: {
+    name: string;
+    source_url?: string;
+    source_upload_id?: string;
+    source_filename?: string;
+    downloader_plugin?: string;
+    start_sec?: number;
+    duration_sec?: number;
+    target_fps?: number;
+    mocap_backend?: string;
+    summary?: string;
+    tags?: string[];
+  }) =>
+    apiFetch<{ asset: AssetItem; job_id: string }>("/api/studio/assets/extract-motion", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

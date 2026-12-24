@@ -12,6 +12,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  Music,
   PackagePlus,
   Play,
   Plus,
@@ -62,7 +63,7 @@ interface Props {
   assets: AssetItem[];
   pendingAssetToUse?: AssetItem | null;
   onConsumePendingAsset?: () => void;
-  onOpenAssetLibrary: (launch?: { action?: "upload" | "generate"; category?: AssetCategory }) => void;
+  onOpenAssetLibrary: (launch?: { action?: "upload" | "generate" | "extract_motion"; category?: AssetCategory }) => void;
   onRefreshAssets: () => Promise<void>;
   onOpenNodeDrawer: () => void;
   onRefreshProjects: () => Promise<void>;
@@ -158,7 +159,39 @@ const DIGITAL_HUMAN_STARTERS = [
   },
 ];
 
-const PUBLIC_TAGS = ["数字人口播", "视频增强", "3D 动画", "产品演示", "科技科普", "数据简报", "广告短片", "影视概念", "品牌宣发", "创意动画"];
+const DIGITAL_HUMAN_DANCE_STARTERS = [
+  {
+    title: "林岚 · 霓虹赛博舞台热舞 MV",
+    prompt:
+      "在霓虹赛博镜面舞台上，由双马尾潮酷虚拟偶像林岚跟随电子舞曲节拍表演充满活力的节奏热舞，启用发丝与短裙物理惯性烘焙、BPM 节拍多机位自动切换与双色轮廓光脉冲，呈现惊艳的 3D 偶像打歌 MV 质感。",
+  },
+  {
+    title: "暖金演艺厅 · 魅力爵士律动",
+    prompt:
+      "在暖金高定演艺舞台上，虚拟偶像随慵懒动感的爵士节拍起舞，采用丝滑 3/4 环绕运镜与 f/2.4 浅景深表情特写，凸显人物精致造型、发丝顺滑甩动与暖金光影氛围。",
+  },
+  {
+    title: "韩流纯白棚 · 9:16 竖屏直拍",
+    prompt:
+      "在韩流打歌纯白无影棚里，以竖屏 9:16 偶像直拍视角完整呈现虚拟偶像全身热舞与精准卡点律动，明亮均匀的时尚打光充分展现服装质感与灵动眼神微笑。",
+  },
+];
+
+const DANCE_STAGE_LABELS: Record<string, string> = {
+  cyber_neon_stage: "霓虹赛博镜面舞台",
+  golden_cabaret_stage: "暖金高定演艺舞台",
+  kpop_white_cyc: "韩流打歌纯白棚",
+  custom_3d: "定制 3D 舞台",
+};
+
+const DANCE_CAM_LABELS: Record<string, string> = {
+  beat_auto: "BPM 节拍多机位",
+  orbit_full: "3/4 丝滑环绕",
+  front_idol: "正面偶像直拍",
+  vmd_camera: "VMD 原镜头",
+};
+
+const PUBLIC_TAGS = ["虚拟偶像MV", "数字人口播", "视频增强", "3D 动画", "产品演示", "科技科普", "数据简报", "广告短片", "影视概念", "品牌宣发", "创意动画"];
 
 const PROJECT_STATUS_META: Record<string, { label: string; dot: string; badge: string }> = {
   script_review: { label: "脚本待审批", dot: "dot-amber", badge: "badge-amber" },
@@ -387,10 +420,23 @@ export const StudioWorkspace: React.FC<Props> = ({
   const [dhQuality, setDhQuality] = useState<"preview" | "standard" | "cinema">("standard");
   const [dhFps, setDhFps] = useState<number>(24);
   const [dhSpeechSpeed, setDhSpeechSpeed] = useState<number>(1.0);
+  const [dhMode, setDhMode] = useState<"speech" | "dance">("speech");
+  const [danceMotionId, setDanceMotionId] = useState<string>("");
+  const [danceStageTemplate, setDanceStageTemplate] = useState<
+    "cyber_neon_stage" | "golden_cabaret_stage" | "kpop_white_cyc" | "custom_3d"
+  >("cyber_neon_stage");
+  const [danceCameraMode, setDanceCameraMode] = useState<"beat_auto" | "orbit_full" | "front_idol" | "vmd_camera">(
+    "beat_auto"
+  );
+  const [danceEnablePhysics, setDanceEnablePhysics] = useState<boolean>(true);
+  const [danceBgmUploadId, setDanceBgmUploadId] = useState<string>("");
+  const [danceBgmFilename, setDanceBgmFilename] = useState<string>("");
+  const [uploadingBgm, setUploadingBgm] = useState<boolean>(false);
+  const [danceMaxDurationSec, setDanceMaxDurationSec] = useState<number>(12);
 
   // Parameter Settings Modal & Visual Asset Picker state
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [pickerTarget, setPickerTarget] = useState<null | "dh_avatar" | "dh_studio" | "orch_refs">(null);
+  const [pickerTarget, setPickerTarget] = useState<null | "dh_avatar" | "dh_studio" | "dh_motion" | "orch_refs">(null);
 
   // Extract 3D Asset from Project Modal state
   const [showExtractModal, setShowExtractModal] = useState(false);
@@ -488,7 +534,14 @@ export const StudioWorkspace: React.FC<Props> = ({
       setAvatarId(pendingAssetToUse.id);
       if (pendingAssetToUse.default_voice) setVoice(pendingAssetToUse.default_voice);
     } else if (pendingAssetToUse.category === "studio_backdrop") {
+      setDhMode("speech");
       setDhSceneTemplate(pendingAssetToUse.id);
+    } else if (pendingAssetToUse.category === "motion") {
+      setDhMode("dance");
+      setDanceMotionId(pendingAssetToUse.id);
+      if (avatarId === "vroid_sakura" && assets.some((a) => a.id === "vroid_ren")) {
+        setAvatarId("vroid_ren");
+      }
     } else {
       setReferenceAssetIds([pendingAssetToUse.id]);
     }
@@ -585,6 +638,14 @@ export const StudioWorkspace: React.FC<Props> = ({
         if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
         if (data.project.fps) setDhFps(data.project.fps);
         if (data.project.dh_speech_speed) setDhSpeechSpeed(data.project.dh_speech_speed);
+        setDhMode(data.project.dh_mode === "dance" ? "dance" : "speech");
+        setDanceMotionId(data.project.dance_motion_id || "");
+        if (data.project.dance_stage_template) setDanceStageTemplate(data.project.dance_stage_template);
+        if (data.project.dance_camera_mode) setDanceCameraMode(data.project.dance_camera_mode);
+        setDanceEnablePhysics(data.project.dance_enable_physics !== false);
+        setDanceBgmUploadId(data.project.dance_bgm_upload_id || "");
+        setDanceBgmFilename(data.project.dance_bgm_filename || "");
+        if (data.project.dance_max_duration_sec) setDanceMaxDurationSec(data.project.dance_max_duration_sec);
       } else {
         if (data.project.cli_backend === "codex" || data.project.cli_backend === "antigravity") {
           setCliBackend(data.project.cli_backend);
@@ -769,6 +830,14 @@ export const StudioWorkspace: React.FC<Props> = ({
         dh_render_engine: dhRenderEngine,
         dh_quality: dhQuality,
         dh_speech_speed: dhSpeechSpeed,
+        dh_mode: dhMode,
+        dance_motion_id: danceMotionId || assets.find((a) => a.category === "motion" && a.status === "ready")?.id || "",
+        dance_stage_template: danceStageTemplate,
+        dance_camera_mode: danceCameraMode,
+        dance_enable_physics: danceEnablePhysics,
+        dance_bgm_upload_id: danceBgmUploadId,
+        dance_bgm_filename: danceBgmFilename,
+        dance_max_duration_sec: danceMaxDurationSec,
       };
     }
     return {
@@ -815,6 +884,20 @@ export const StudioWorkspace: React.FC<Props> = ({
       setError(err instanceof Error ? err.message : "上传数字人模型失败");
     } finally {
       setUploadingAvatar(false);
+    }
+  };
+
+  const handleUploadBgmAudio = async (file: File) => {
+    setError("");
+    setUploadingBgm(true);
+    try {
+      const res = await api.uploadBgmAudio(file);
+      setDanceBgmUploadId(res.upload_id);
+      setDanceBgmFilename(res.filename);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "上传背景音乐失败");
+    } finally {
+      setUploadingBgm(false);
     }
   };
 
@@ -1106,7 +1189,9 @@ export const StudioWorkspace: React.FC<Props> = ({
     : isEditing
     ? VIDEO_EDITING_STARTERS
     : isDigitalHuman
-    ? DIGITAL_HUMAN_STARTERS
+    ? dhMode === "dance"
+      ? DIGITAL_HUMAN_DANCE_STARTERS
+      : DIGITAL_HUMAN_STARTERS
     : PROGRAMMATIC_STARTERS;
 
   return (
@@ -1283,14 +1368,29 @@ export const StudioWorkspace: React.FC<Props> = ({
                   { k: "字幕", v: SUBTITLE_STYLE_LABELS[subtitleStyle] || subtitleStyle },
                 ]
               : isDigitalHuman
-              ? [
-                  { k: "虚拟人", v: virtualAvatarName },
-                  { k: "影棚", v: studioDisplayName },
-                  { k: "引擎", v: dhRenderEngine },
-                  { k: "景别", v: FRAMING_LABELS[dhFraming] || dhFraming },
-                  { k: "比例", v: aspectRatio },
-                  { k: "音色", v: voice },
-                ]
+              ? dhMode === "dance"
+                ? [
+                    { k: "模式", v: "舞蹈 MV" },
+                    { k: "偶像", v: virtualAvatarName },
+                    {
+                      k: "舞步",
+                      v:
+                        assets.find((a) => a.id === danceMotionId)?.name ||
+                        assets.find((a) => a.category === "motion" && a.status === "ready")?.name ||
+                        "自动选舞步",
+                    },
+                    { k: "舞台", v: DANCE_STAGE_LABELS[danceStageTemplate] || danceStageTemplate },
+                    { k: "运镜", v: DANCE_CAM_LABELS[danceCameraMode] || danceCameraMode },
+                    { k: "比例", v: aspectRatio },
+                  ]
+                : [
+                    { k: "虚拟人", v: virtualAvatarName },
+                    { k: "影棚", v: studioDisplayName },
+                    { k: "引擎", v: dhRenderEngine },
+                    { k: "景别", v: FRAMING_LABELS[dhFraming] || dhFraming },
+                    { k: "比例", v: aspectRatio },
+                    { k: "音色", v: voice },
+                  ]
               : [
                   { k: "CLI", v: formatBackendBadge(cliBackend) },
                   { k: "模型", v: activeModelShort },
@@ -3023,6 +3123,26 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </div>
               ) : isDigitalHuman ? (
                 <div className="settings-grid">
+                  <div className="form-label settings-full">
+                    数字人演出模式
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        className={`filter-pill ${dhMode === "speech" ? "active" : ""}`}
+                        onClick={() => setDhMode("speech")}
+                      >
+                        口播讲解 (Speech · 精准中文口型 + 4K 影棚)
+                      </button>
+                      <button
+                        type="button"
+                        className={`filter-pill ${dhMode === "dance" ? "active" : ""}`}
+                        onClick={() => setDhMode("dance")}
+                      >
+                        <Music size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                        舞蹈 MV (Dance · 全身 22 骨动捕 + 发裙物理 + 3D 节拍舞台)
+                      </button>
+                    </div>
+                  </div>
                   <label className="form-label">
                     导演 CLI
                     <select
@@ -3142,67 +3262,197 @@ export const StudioWorkspace: React.FC<Props> = ({
                       );
                     })()
                   )}
-                  {(() => {
-                    const curStudio = assets.find((a) => a.id === dhSceneTemplate);
-                    const curStudioThumb = curStudio ? assetThumbSrc(curStudio) : null;
-                    const curStudioName =
-                      curStudio?.name || SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate;
-                    return (
-                      <div className="form-label settings-full">
-                        演播影棚（4K 实景虚化摄影棚）
-                        <div className="asset-visual-picker-card">
-                          <div className="asset-visual-picker-thumb wide">
-                            {curStudioThumb ? (
-                              <img src={curStudioThumb} alt={curStudioName} />
-                            ) : (
-                              renderCategoryIcon("studio_backdrop", 22)
-                            )}
+                  {dhMode === "dance" ? (
+                    <>
+                      {(() => {
+                        const readyMotions = assets.filter((a) => a.category === "motion" && a.status === "ready");
+                        const activeMotion =
+                          readyMotions.find((m) => m.id === danceMotionId) || readyMotions[0] || null;
+                        const motThumb = activeMotion ? assetThumbSrc(activeMotion) : null;
+                        return (
+                          <div className="form-label settings-full">
+                            舞蹈动作资产（支持 Mixamo FBX/BVH、MMD VMD 或从参考舞蹈视频提取）
+                            <div className="asset-visual-picker-card">
+                              <div className="asset-visual-picker-thumb wide">
+                                {motThumb ? (
+                                  <img src={motThumb} alt={activeMotion?.name || "舞步"} />
+                                ) : (
+                                  renderCategoryIcon("motion", 22)
+                                )}
+                              </div>
+                              <div className="asset-visual-picker-info">
+                                <strong>{activeMotion ? activeMotion.name : "尚未选择舞步"}</strong>
+                                <span>
+                                  {activeMotion
+                                    ? activeMotion.summary || `ID: ${activeMotion.id}`
+                                    : "点击右侧从资产库挑选，或直接从舞蹈视频提取新舞步"}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: "6px 11px", fontSize: 12, flexShrink: 0 }}
+                                onClick={() => setPickerTarget("dh_motion")}
+                              >
+                                <Music size={13} />
+                                挑选舞步
+                              </button>
+                            </div>
                           </div>
-                          <div className="asset-visual-picker-info">
-                            <strong>{curStudioName}</strong>
-                            <span>
-                              {dhSceneTemplate === "custom"
-                                ? "运行时按下方描述即时生成 4K 虚化影棚"
-                                : curStudio?.summary || "4K 实景虚化虚拟制片摄影棚"}
+                        );
+                      })()}
+                      <label className="form-label">
+                        3D 歌舞舞台
+                        <select
+                          className="select"
+                          value={danceStageTemplate}
+                          onChange={(e) =>
+                            setDanceStageTemplate(
+                              e.target.value as
+                                | "cyber_neon_stage"
+                                | "golden_cabaret_stage"
+                                | "kpop_white_cyc"
+                                | "custom_3d"
+                            )
+                          }
+                        >
+                          <option value="cyber_neon_stage">霓虹赛博镜面舞台 (暗黑倒影 + 双色霓虹)</option>
+                          <option value="golden_cabaret_stage">暖金高定演艺舞台 (金丝绒 + 暖调追光)</option>
+                          <option value="kpop_white_cyc">韩流打歌纯白棚 (显白高定无影墙)</option>
+                        </select>
+                      </label>
+                      <label className="form-label">
+                        MV 运镜策略
+                        <select
+                          className="select"
+                          value={danceCameraMode}
+                          onChange={(e) =>
+                            setDanceCameraMode(
+                              e.target.value as "beat_auto" | "orbit_full" | "front_idol" | "vmd_camera"
+                            )
+                          }
+                        >
+                          <option value="beat_auto">BPM 节拍自动多机位切镜 (推荐)</option>
+                          <option value="orbit_full">3/4 丝滑全景环绕</option>
+                          <option value="front_idol">正面偶像全身直拍</option>
+                          <option value="vmd_camera">MMD VMD 原镜头</option>
+                        </select>
+                      </label>
+                      <label className="form-label">
+                        MV 片段时长上限
+                        <select
+                          className="select"
+                          value={danceMaxDurationSec}
+                          onChange={(e) => setDanceMaxDurationSec(Number(e.target.value))}
+                        >
+                          <option value={8}>8 秒 (快速验证)</option>
+                          <option value={12}>12 秒 (推荐高潮段)</option>
+                          <option value={15}>15 秒 (短视频标准)</option>
+                          <option value={20}>20 秒 (完整副歌)</option>
+                          <option value={30}>30 秒 (长版 MV)</option>
+                        </select>
+                      </label>
+                      <div className="form-label">
+                        背景音乐 BGM（留空自动使用舞步伴生原曲）
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <label className="btn" style={{ padding: "6px 11px", fontSize: 12, cursor: "pointer" }}>
+                            <Upload size={12} />
+                            {uploadingBgm ? "上传中..." : danceBgmUploadId ? "更换 BGM" : "上传 MP3/WAV"}
+                            <input
+                              type="file"
+                              accept=".mp3,.wav,.m4a,.flac,.ogg"
+                              style={{ display: "none" }}
+                              disabled={uploadingBgm}
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) void handleUploadBgmAudio(f);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          {danceBgmUploadId && (
+                            <span className="badge badge-active">
+                              {danceBgmFilename || "自定义 BGM"}
+                              <button
+                                type="button"
+                                style={{ border: "none", background: "transparent", cursor: "pointer", marginLeft: 4 }}
+                                onClick={() => {
+                                  setDanceBgmUploadId("");
+                                  setDanceBgmFilename("");
+                                }}
+                              >
+                                ×
+                              </button>
                             </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn"
-                            style={{ padding: "6px 11px", fontSize: 12, flexShrink: 0 }}
-                            onClick={() => setPickerTarget("dh_studio")}
-                          >
-                            <Boxes size={13} />
-                            挑选影棚
-                          </button>
+                          )}
                         </div>
                       </div>
-                    );
-                  })()}
-                  <label className="form-label">
-                    景别运镜
-                    <select
-                      className="select"
-                      value={dhFraming}
-                      onChange={(e) =>
-                        setDhFraming(e.target.value as "half_body" | "close_up" | "dynamic_multicam")
-                      }
-                    >
-                      <option value="half_body">半身主播中景</option>
-                      <option value="close_up">人物口型特写</option>
-                      <option value="dynamic_multicam">双机位动态切换</option>
-                    </select>
-                  </label>
-                  {dhSceneTemplate === "custom" && (
-                    <label className="form-label settings-full">
-                      自定义 4K 演播影棚描述
-                      <input
-                        className="input"
-                        placeholder="如：高空落地窗城市夜景演播厅、胡桃木书架与绿植、柔和暖调光影"
-                        value={dhScenePrompt}
-                        onChange={(e) => setDhScenePrompt(e.target.value)}
-                      />
-                    </label>
+                    </>
+                  ) : (
+                    <>
+                      {(() => {
+                        const curStudio = assets.find((a) => a.id === dhSceneTemplate);
+                        const curStudioThumb = curStudio ? assetThumbSrc(curStudio) : null;
+                        const curStudioName =
+                          curStudio?.name || SCENE_LABELS[dhSceneTemplate] || dhSceneTemplate;
+                        return (
+                          <div className="form-label settings-full">
+                            演播影棚（4K 实景虚化摄影棚）
+                            <div className="asset-visual-picker-card">
+                              <div className="asset-visual-picker-thumb wide">
+                                {curStudioThumb ? (
+                                  <img src={curStudioThumb} alt={curStudioName} />
+                                ) : (
+                                  renderCategoryIcon("studio_backdrop", 22)
+                                )}
+                              </div>
+                              <div className="asset-visual-picker-info">
+                                <strong>{curStudioName}</strong>
+                                <span>
+                                  {dhSceneTemplate === "custom"
+                                    ? "运行时按下方描述即时生成 4K 虚化影棚"
+                                    : curStudio?.summary || "4K 实景虚化虚拟制片摄影棚"}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: "6px 11px", fontSize: 12, flexShrink: 0 }}
+                                onClick={() => setPickerTarget("dh_studio")}
+                              >
+                                <Boxes size={13} />
+                                挑选影棚
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                      <label className="form-label">
+                        景别运镜
+                        <select
+                          className="select"
+                          value={dhFraming}
+                          onChange={(e) =>
+                            setDhFraming(e.target.value as "half_body" | "close_up" | "dynamic_multicam")
+                          }
+                        >
+                          <option value="half_body">半身主播中景</option>
+                          <option value="close_up">人物口型特写</option>
+                          <option value="dynamic_multicam">双机位动态切换</option>
+                        </select>
+                      </label>
+                      {dhSceneTemplate === "custom" && (
+                        <label className="form-label settings-full">
+                          自定义 4K 演播影棚描述
+                          <input
+                            className="input"
+                            placeholder="如：高空落地窗城市夜景演播厅、胡桃木书架与绿植、柔和暖调光影"
+                            value={dhScenePrompt}
+                            onChange={(e) => setDhScenePrompt(e.target.value)}
+                          />
+                        </label>
+                      )}
+                    </>
                   )}
                   <label className="form-label">
                     渲染引擎
@@ -3272,14 +3522,25 @@ export const StudioWorkspace: React.FC<Props> = ({
                     />
                   </label>
                   <div className="settings-toggles">
-                    <label className="field-inline" style={{ cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        checked={enableSubtitles}
-                        onChange={(e) => setEnableSubtitles(e.target.checked)}
-                      />
-                      烧录中文字幕
-                    </label>
+                    {dhMode === "dance" ? (
+                      <label className="field-inline" style={{ cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={danceEnablePhysics}
+                          onChange={(e) => setDanceEnablePhysics(e.target.checked)}
+                        />
+                        开启发丝与裙摆物理惯性烘焙
+                      </label>
+                    ) : (
+                      <label className="field-inline" style={{ cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          checked={enableSubtitles}
+                          onChange={(e) => setEnableSubtitles(e.target.checked)}
+                        />
+                        烧录中文字幕
+                      </label>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -3484,6 +3745,25 @@ export const StudioWorkspace: React.FC<Props> = ({
           }}
           onConfirm={(ids) => {
             if (ids[0]) setDhSceneTemplate(ids[0]);
+          }}
+          onOpenAssetLibrary={(launch) => {
+            setShowSettingsModal(false);
+            onOpenAssetLibrary(launch);
+          }}
+          onClose={() => setPickerTarget(null)}
+        />
+      )}
+
+      {pickerTarget === "dh_motion" && (
+        <AssetPickerModal
+          title="可视化挑选 3D 舞蹈动作资产"
+          subtitle="所有动捕舞步（Mixamo FBX/BVH、MMD VMD、视频提取）均可驱动任意 3D 虚拟偶像"
+          assets={assets}
+          allowedCategories={["motion"]}
+          mode="single"
+          selectedIds={[danceMotionId]}
+          onConfirm={(ids) => {
+            if (ids[0]) setDanceMotionId(ids[0]);
           }}
           onOpenAssetLibrary={(launch) => {
             setShowSettingsModal(false);

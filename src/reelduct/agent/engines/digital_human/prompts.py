@@ -201,3 +201,118 @@ def build_digital_human_execution_prompt(
 8. **必须调用 `dh_render_lipsync_contact_sheet()`** 审视 6 宫格口型/闭唇/手势/影棚光影验收图（检查面部表情生动、双手自然张开、口型清晰）。
 9. **必须调用 `dh_render_and_compose(burn_subtitles={str(opts.enable_subtitles)})`** 完成 Metal GPU 帧序列渲染、FFmpeg 音画与中文字幕封装及质量门禁校验，确认 `qc.passed == true` 后输出简洁中文交付总结。
 """
+
+
+DANCE_STAGE_DESC: dict[str, str] = {
+    "cyber_neon_stage": "霓虹赛博镜面舞台（暗黑镜面反射地板 + 青/玫红霓虹灯柱 + 顶部圆环桁架 + 节拍脉冲双色轮廓光 + Fog Glow 舞台辉光）",
+    "golden_cabaret_stage": "暖金高定演艺舞台（拉丝金舞台底座 + 红丝绒背景柱 + 温暖柔光主灯 + 电影感金边轮廓光）",
+    "kpop_white_cyc": "韩流打歌纯白无影棚（明亮光滑白色地面 + 粉紫氛围灯柱 + 均匀显白时尚打光）",
+    "custom_3d": "定制 3D 歌舞舞台",
+}
+
+
+def build_dance_mv_blueprint_prompt(
+    dispatch: RunDispatchMessage,
+    *,
+    available_motions: list[dict[str, Any]],
+    evolution_section: str = "",
+    existing_storyboard: dict[str, Any] | None = None,
+) -> str:
+    opts = dispatch.options
+    stage_desc = DANCE_STAGE_DESC.get(opts.dance_stage_template, DANCE_STAGE_DESC["cyber_neon_stage"])
+    chosen_motion = next((m for m in available_motions if m.get("id") == opts.dance_motion_id), None) or (
+        available_motions[0] if available_motions else None
+    )
+    motion_text = (
+        f"`{chosen_motion['id']}` — {chosen_motion['name']}（{chosen_motion.get('summary', '')}）"
+        if chosen_motion
+        else "（将在执行阶段选用资产库首位可用舞蹈动作）"
+    )
+    prior_block = (
+        f"\n## 当前已有舞蹈 MV 蓝图\n```json\n{json.dumps(existing_storyboard, ensure_ascii=False, indent=2)}\n```\n"
+        if existing_storyboard
+        else ""
+    )
+    return f"""你是 Reelduct 的首席虚拟偶像 3D 舞蹈 MV 导演。
+当前处于 **【Stage 1：3D 舞蹈 MV 演出蓝图策划（等待审批）】**，**禁止启动渲染**，只需将分段运镜、灯光氛围与表情节奏蓝图写入 `storyboard.json`！
+
+## 导演创作需求
+{dispatch.prompt}
+
+## 本次舞蹈 MV 参数配置
+- 虚拟偶像高模：`{opts.avatar_id}`
+- 选定舞蹈动作资产：{motion_text}
+- 3D 歌舞舞台：`{opts.dance_stage_template}` — {stage_desc}
+- 运镜策略：`{opts.dance_camera_mode}` | 发裙物理烘焙：`{"开启" if opts.dance_enable_physics else "关闭"}`
+- 画面规格：`{opts.aspect_ratio}` @ `{opts.fps}fps` · `{opts.dh_render_engine}` Metal GPU · 时长上限 `{opts.dance_max_duration_sec:.0f}s`
+{prior_block}{evolution_section}
+
+## 必须写入 `storyboard.json` 的严格 JSON 结构
+```json
+{{
+  "title": "精炼吸引人的虚拟偶像舞蹈 MV 标题",
+  "paradigm": "digital_human",
+  "dh_mode": "dance",
+  "character": {{"id": "{opts.avatar_id}", "name": "{opts.avatar_id}", "style_summary": "虚拟偶像舞台造型"}},
+  "scene": {{"template": "{opts.dance_stage_template}", "lighting": "beat_reactive_stage"}},
+  "motion": {{"id": "{chosen_motion['id'] if chosen_motion else opts.dance_motion_id}", "name": "{chosen_motion['name'] if chosen_motion else ''}"}},
+  "scenes": [
+    {{
+      "id": "mv_01",
+      "title": "开场亮相 · 全身全景",
+      "narration": "开场节拍切入，低机位全景展示偶像身姿与舞台镜面反射，微笑看向镜头",
+      "camera": "DCAM_FrontFull",
+      "visual_plan": "双色霓虹轮廓光随鼓点脉动，头发与裙摆随首个律动甩起"
+    }},
+    {{
+      "id": "mv_02",
+      "title": "主歌律动 · 3/4 丝滑环绕",
+      "narration": "镜头 45° 丝滑轨道环绕，突出全身舞步流畅度与灯光反射层次",
+      "camera": "DCAM_Orbit",
+      "visual_plan": "节奏感强的摆胯与手臂律动，背景光柱形成纵深虚化"
+    }},
+    {{
+      "id": "mv_03",
+      "title": "副歌高潮 · 魅力特写与定格",
+      "narration": "切入上半身魅力特写，捕捉偶像眨眼微笑与发丝飘动，最后回拉全景收尾",
+      "camera": "DCAM_CloseIdol",
+      "visual_plan": "f/2.4 电影浅景深与 Fog Glow 辉光拉满舞台氛围"
+    }}
+  ],
+  "performance": []
+}}
+```
+请将 `performance` 与 `scenes` 保持一致写入 `storyboard.json`，完成后用简洁中文总结舞台灯光、舞步亮点与机位切换方案，等待管理员审批。
+"""
+
+
+def build_dance_mv_execution_prompt(
+    dispatch: RunDispatchMessage,
+    *,
+    width: int,
+    height: int,
+    fps: int,
+    render_samples: int,
+    resolved_motion_id: str,
+    evolution_section: str = "",
+) -> str:
+    opts = dispatch.options
+    return f"""你是 Reelduct 首席虚拟偶像 3D 舞蹈 MV 制片导演 Agent。请使用已挂载的 `reelduct_digital_human` MCP 工具链交付一条丝滑炫酷的 3D 舞台跳舞 MV！
+
+## 制作规格
+- 分辨率与帧率：`{width}×{height} @ {fps} fps`（`{opts.aspect_ratio}`）
+- 渲染引擎：`{opts.dh_render_engine}` Metal GPU（samples={render_samples} · AgX Punchy + 5.3 Fog Glow）
+- 虚拟偶像角色：`{opts.avatar_id}`
+- 舞蹈动作资产 ID：`{resolved_motion_id}` | 发裙物理烘焙：`{opts.dance_enable_physics}` | 时长上限：`{opts.dance_max_duration_sec:.0f}s`
+- 3D 歌舞舞台：`{opts.dance_stage_template}` | 运镜模式：`{opts.dance_camera_mode}`
+
+{evolution_section}
+
+## 必选执行闭环（严格按序调用 MCP 工具，勿手写粗糙网格）
+1. 调用 `dh_get_workspace_state()` 读取配置与已审批蓝图。
+2. 加载高模角色：调用 `dh_load_avatar(avatar_id='{opts.avatar_id}')`（若是新上传自定义模型则用 `dh_import_avatar_asset`）。
+3. 调用 `dh_apply_dance_motion_and_physics(motion_id='{resolved_motion_id}', max_duration_sec={opts.dance_max_duration_sec}, enable_physics={opts.dance_enable_physics})` 执行全身 22 骨 Rest-Pose 差分重定向、防穿地贴合、发裙惯性物理烘焙与舞台表情层！
+4. 调用 `dh_setup_dance_stage(stage_template='{opts.dance_stage_template}', camera_mode='{opts.dance_camera_mode}', render_engine='{opts.dh_render_engine}')` 一键搭建真 3D 镜面/灯光舞台并按 BGM 节拍绑定多机位切换！
+5. **必须调用 `dh_render_lipsync_contact_sheet()`** 审查 6 宫格全舞程关键帧拼图（确认角色居中、肢体舒展无扭曲穿模、脚底贴地无悬空、舞台光影饱满）。
+6. 最后调用 `dh_render_and_compose(burn_subtitles=False)` 完成 Metal GPU 帧序列渲染与 FFmpeg 原声 BGM (-14 LUFS) 封装及 QC 质检！完成后用简洁中文汇报 MV 成片交付摘要。
+"""
