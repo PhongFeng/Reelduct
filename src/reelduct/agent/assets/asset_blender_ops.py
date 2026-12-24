@@ -79,9 +79,9 @@ def _setup_preview_studio_and_render(
     )
 
     if category == "avatar":
-        # Upper-body portrait framing locked to head/chest with subtle relaxed presenter arms!
+        # Upper-body portrait framing locked to Head bone world XYZ (immune to asymmetric backpacks/props!)
         arms = [o for o in target_objs if o.type == "ARMATURE"]
-        head_z = mx.z - 0.16
+        head_x, head_y, head_z = float(center.x), float(center.y), float(mx.z - 0.16)
         if arms and dh_rig is not None:
             arm_obj = arms[0]
             try:
@@ -93,18 +93,19 @@ def _setup_preview_studio_and_render(
                     bname = bmap.get(canon_b)
                     if bname:
                         dh_rig._set_bone_char_euler(arm_obj, bname, rot_deg, 1, canon_role=canon_b)
+                bpy.context.view_layer.update()
                 hb = arm_obj.data.bones.get(bmap.get("head", ""))
                 if hb:
-                    head_z = float((arm_obj.matrix_world @ hb.head_local).z)
-                bpy.context.view_layer.update()
+                    hw = arm_obj.matrix_world @ hb.head_local
+                    head_x, head_y, head_z = float(hw.x), float(hw.y), float(hw.z)
             except Exception:
                 pass
-        tgt = (center.x, center.y, head_z - 0.06)
-        cam_loc = (center.x + 0.18, center.y - 1.38, head_z - 0.02)
+        tgt = (head_x, head_y, head_z - 0.06)
+        cam_loc = (head_x + 0.18, head_y - 1.44, head_z - 0.02)
         lens_mm = 55.0
-        rk.add_area_light("Preview_Key", location=(1.6, -2.0, head_z + 0.7), target=tgt, energy=68, size=1.4, color=(1.0, 0.96, 0.92), collection="PreviewRig")
-        rk.add_area_light("Preview_Fill", location=(-1.8, -1.7, head_z + 0.2), target=tgt, energy=26, size=2.2, color=(0.86, 0.92, 1.0), collection="PreviewRig")
-        rk.add_area_light("Preview_Rim", location=(-0.9, 1.4, head_z + 0.8), target=tgt, energy=78, size=1.2, color=(0.90, 0.95, 1.0), collection="PreviewRig")
+        rk.add_area_light("Preview_Key", location=(head_x + 1.6, head_y - 2.0, head_z + 0.7), target=tgt, energy=68, size=1.4, color=(1.0, 0.96, 0.92), collection="PreviewRig")
+        rk.add_area_light("Preview_Fill", location=(head_x - 1.8, head_y - 1.7, head_z + 0.2), target=tgt, energy=26, size=2.2, color=(0.86, 0.92, 1.0), collection="PreviewRig")
+        rk.add_area_light("Preview_Rim", location=(head_x - 0.9, head_y + 1.4, head_z + 0.8), target=tgt, energy=78, size=1.2, color=(0.90, 0.95, 1.0), collection="PreviewRig")
     else:
         # Clean 3/4 hero studio angle covering entire asset bounding box
         dist = max_dim * (1.85 if category == "scene_3d" else 2.15)
