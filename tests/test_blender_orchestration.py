@@ -373,9 +373,32 @@ def test_video_composer_ffmpeg_sequence_and_qc(tmp_path: Path) -> None:
     assert qc.has_audio and out_jpg.is_file()
 
 
+def test_blender_skill_library_and_workspace_bootstrap(tmp_path: Path) -> None:
+    """Verify the upgraded Blender 5.3 Director-Router Skill + 5 specialist references copy cleanly."""
+    from reelduct.agent.evolution import EvolutionMemory
+
+    cfg = AgentConfig.from_env({"agent_home": str(tmp_path / "agent_home")})
+    engine = BlenderOrchestrationEngine(cfg, EvolutionMemory(tmp_path / "evo.json"))
+    ws = engine._prepare_workspace("prj_skill_check")
+
+    expected_refs = {
+        "blender53_api.md",
+        "concept_match_and_qa.md",
+        "modeling_hard_surface_and_gn.md",
+        "materials_lighting_cinematography.md",
+        "modeling_rigging_animation.md",
+    }
+    assert (ws / "skills" / "SKILL.md").is_file()
+    copied_refs = {p.name for p in (ws / "skills" / "references").glob("*.md")}
+    assert expected_refs.issubset(copied_refs), f"Missing skill references: {expected_refs - copied_refs}"
+    agents_txt = (ws / "AGENTS.md").read_text(encoding="utf-8")
+    for ref in expected_refs:
+        assert ref in agents_txt
+
+
 @pytest.mark.asyncio
 async def test_blender53_headless_worker_smoke_if_installed(tmp_path: Path) -> None:
-    """Runs real Blender 5.3.1 Headless Worker (Metal GPU + Slotted Action + Contact Sheet) on Mac mini."""
+    """Runs real Blender 5.3.1 Headless Worker (Metal GPU + Hard-Surface Stack + Weathered PBR + GN + 5.3 Compositor)."""
     cfg = AgentConfig.from_env({"agent_home": str(Path.home() / "Reelduct")})
     if not Path(cfg.blender_bin).is_file():
         pytest.skip("Blender 5.3 not installed on this test host")
@@ -394,19 +417,47 @@ async def test_blender53_headless_worker_smoke_if_installed(tmp_path: Path) -> N
         pong = await rpc.call("ping")
         assert "5." in pong["blender_version"]
 
-        # Test Blender 5.3 kit: scene setup, PBR bevel mesh, articulated rig, Slotted Action animation, snapshot
+        # Test Blender 5.3 kit: scene setup, hard-surface stack, weathered PBR & toon shaders,
+        # Geometry Nodes cable + scatter, bounded volumetrics, 5.3 Compositor beauty stack, rig & Slotted Actions
         code = """
 import bpy
 rk.clear_scene()
 rk.setup_scene(width=640, height=360, fps=24, engine='CYCLES', samples=12, use_metal=True)
 rk.setup_studio_lighting(target=(0, 0, 0.8), preset='daylight')
+rk.setup_volumetric_atmosphere(bounds_center=(0, 0, 1.5), bounds_size=(10, 10, 6), density=0.006)
+comp_info = rk.setup_compositor_beauty_stack(glare_type='Fog Glow', glare_strength=0.18, glare_threshold=1.3)
+assert comp_info['node_group'] == 'Reelduct_Beauty_Comp'
+
+# Ground plane + Geometry Nodes surface scatter
+bpy.ops.mesh.primitive_plane_add(size=6.0, location=(0, 0, 0))
+ground = bpy.context.active_object
+ground.name = 'SM_Env_Floor'
+bpy.ops.mesh.primitive_ico_sphere_add(radius=0.06, subdivisions=1, location=(5.0, 5.0, -2.0))
+pebble = bpy.context.active_object
+pebble.name = 'SM_Greeble_Pebble'
+rk.scatter_instances_gn(ground, pebble, name='GN_Scatter_Pebbles', density=0.5, min_distance=0.45, seed=7)
+
+# Hard-surface hero body with live boolean + bevel + weighted normal + weathered PBR
 bpy.ops.mesh.primitive_cube_add(size=0.8, location=(0, 0, 0.5))
 body = bpy.context.active_object
-body.name = 'BotBody'
-rk.shade_smooth_with_bevel(body, bevel_width=0.04, segments=2)
-rk.assign_material(body, rk.make_pbr_material('BotBlue', base_color=(0.15, 0.45, 0.9), roughness=0.25))
+body.name = 'SM_Hero_Body'
+bpy.ops.mesh.primitive_cube_add(size=0.25, location=(0.0, -0.35, 0.55))
+cutter = bpy.context.active_object
+cutter.name = 'SM_Cutter_Vent'
+hs_res = rk.apply_hard_surface_stack(body, boolean_cutters=[cutter], bevel_width=0.025, bevel_segments=2, weighted_normal=True)
+assert 'WeightedNormal' in hs_res['modifiers']
+mat_armor = rk.make_weathered_pbr_material('MAT_Hero_Armor', base_color=(0.24, 0.44, 0.78), metallic=0.75, roughness=0.36)
+rk.assign_material(body, mat_armor)
 
-rig = rk.create_articulated_rig('BotRig', [
+# Stylized rim-lit accent sphere + parametric Geometry Nodes cable
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.22, location=(0.75, 0.0, 0.4))
+pod = bpy.context.active_object
+pod.name = 'SM_Prop_Pod'
+rk.assign_material(pod, rk.make_stylized_toon_material('MAT_Pod_Toon', base_color=(0.9, 0.45, 0.22)))
+cable = rk.create_cable_or_pipe('SM_Cable_01', [(0.35, 0.0, 0.5), (0.55, -0.1, 0.25), (0.72, 0.0, 0.35)], radius=0.02, mat=mat_armor)
+assert cable.name == 'SM_Cable_01'
+
+rig = rk.create_articulated_rig('ARM_Hero', [
     {'name': 'Root', 'head': [0, 0, 0], 'tail': [0, 0, 0.4], 'parent': None},
     {'name': 'Torso', 'head': [0, 0, 0.4], 'tail': [0, 0, 1.0], 'parent': 'Root', 'connected': True},
 ])
@@ -415,18 +466,19 @@ rk.keyframe_pose_bone(rig, 'Torso', frame=1, rotation_deg=(0, 0, -15))
 rk.keyframe_pose_bone(rig, 'Torso', frame=12, rotation_deg=(0, 0, 15))
 rk.set_interpolation_smooth(rig, 'BEZIER')
 
-cam, _ = rk.setup_camera_rig('MainCam', location=(2.6, -3.4, 1.6), target=(0, 0, 0.6), lens_mm=42)
+cam, _ = rk.setup_camera_rig('CAM_Main', location=(2.6, -3.4, 1.6), target=(0, 0, 0.6), lens_mm=42)
 bpy.context.scene.frame_start = 1
 bpy.context.scene.frame_end = 12
 """
-        exec_res = await rpc.call("exec_python", {"code": code, "label": "smoke_rig", "snapshot_name": "v01_smoke"})
+        exec_res = await rpc.call("exec_python", {"code": code, "label": "smoke_rig_v2", "snapshot_name": "v01_smoke"})
         assert Path(exec_res["snapshot_path"]).is_file()
 
         scene_info = await rpc.call("inspect_scene")
-        assert "BotRig" in scene_info["armatures"]
-        assert "MainCam" in scene_info["cameras"]
+        assert "ARM_Hero" in scene_info["armatures"]
+        assert "CAM_Main" in scene_info["cameras"]
 
         prev_res = await rpc.call("render_preview", {"frame": 1, "width": 320, "height": 180, "samples": 8, "tag": "smoke"})
-        assert Path(prev_res["path"]).is_file() and Path(prev_res["path"]).stat().st_size > 1000
+        prev_p = Path(prev_res["path"])
+        assert prev_p.is_file() and prev_p.stat().st_size > 1000
     finally:
         await engine._stop_blender_worker(proc, sock_path)

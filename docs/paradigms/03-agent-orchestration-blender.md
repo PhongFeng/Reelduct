@@ -73,7 +73,14 @@ classDiagram
         +setup_scene(width, height, fps, engine, samples)
         +setup_world_hdri(hdri_path, strength)
         +setup_studio_lighting(target, preset)
+        +setup_volumetric_atmosphere(...)
+        +setup_compositor_beauty_stack(...)
         +make_pbr_material(...)
+        +make_weathered_pbr_material(...)
+        +make_stylized_toon_material(...)
+        +apply_hard_surface_stack(...)
+        +create_cable_or_pipe(...)
+        +scatter_instances_gn(...)
         +create_articulated_rig(...)
         +get_action_fcurves(action)
         +setup_camera_rig(...)
@@ -116,16 +123,22 @@ classDiagram
 
 ---
 
-## 5. 关键工程突破与 Blender 5.3 适配
+## 5. 关键工程突破、Blender 5.3 适配与融合专家 Skill 库
 
 1. **常驻无头 Worker + Unix Socket RPC（详见 [ADR-004](../adr/ADR-004-headless-blender53-unix-socket-mcp.md)）**：避免每次调用都重启 Blender 重新加载场景，单任务内毫秒级增量修改并持久保留 `scene.blend` 供追改复用。
-2. **Blender 5.3 Layered Actions 兼容**：Blender 5.x 将 `action.fcurves` 升级为 `action.layers[].strips[].channelbags[].fcurves`，`reelduct_bpy_kit.get_action_fcurves()` 封装兼容层并写入 `templates/blender-orchestration/skills/references/blender53_api.md`，防止旧版 API 报错。
-3. **大体积 `ImageContent` 流式防截断**：`cli_adapters.py` 将 `asyncio.create_subprocess_exec` 的管道缓冲提升至 `32 MiB` 并实现 `_safe_readline`，同时 MCP 侧将预览图压为 `max_dim=960, JPEG quality=86`，彻底消除 `LimitOverrunError`。
-4. **声明式扩展导演 CLI**：支持在 `~/Reelduct/orchestrator_clis.json` 中热插拔任意兼容 MCP 的第三方 Agent CLI。
+2. **Blender 5.3 深度兼容层**：针对 Blender 5.3 移除 `action.fcurves`、`mesh.use_auto_smooth`、`scene.node_tree` 以及合成器属性全面转入节点 Socket 等破坏性变更，在 `reelduct_bpy_kit.py` 中统一封装 `get_action_fcurves()`、`apply_hard_surface_stack()`（`EXACT` 布尔 + `BEVEL` + `WEIGHTED_NORMAL`）、`make_weathered_pbr_material()`（AO 缝隙污渍 + 边缘磨损 + 单体面板明暗差异）、`create_cable_or_pipe()` / `scatter_instances_gn()`（几何节点）与 `setup_compositor_beauty_stack()`（`scene.compositing_node_group` + AgX Fog Glow）。
+3. **总导演路由式 Blender 5.3 Skill 库（`templates/blender-orchestration/skills/`）**：吸收并重构社区优秀 3D 制片方法论（含 `arjun988/blender-skills` 的核心技术美术体系），收敛为 1 份总导演路由 `SKILL.md` + 5 份高密度专家参考手册：
+   - `references/blender53_api.md`（Blender 5.3 API 避坑与 `rk` 全量速查）
+   - `references/concept_match_and_qa.md`（概念图→3D 三层级收敛、6 维视觉比对与 `SHIP/NO-SHIP` QA 门禁）
+   - `references/modeling_hard_surface_and_gn.md`（无损硬表面修改器栈、实例化 Greeble、三层纵深布景与几何节点）
+   - `references/materials_lighting_cinematography.md`（真实 PBR 数值表、70-20-10 配色、程序化旧化/卡通描边、开尔文灯光、有限体积雾、镜头语言与 5.3 合成器）
+   - `references/modeling_rigging_animation.md`（约束优先机械绑骨、零穿模关节、4 姿态走路循环与音频包络口型/呼吸灯驱动）
+4. **大体积 `ImageContent` 流式防截断**：`cli_adapters.py` 将 `asyncio.create_subprocess_exec` 的管道缓冲提升至 `32 MiB` 并实现 `_safe_readline`，同时 MCP 侧将预览图压为 `max_dim=960, JPEG quality=86`，彻底消除 `LimitOverrunError`。
+5. **声明式扩展导演 CLI**：支持在 `~/Reelduct/orchestrator_clis.json` 中热插拔任意兼容 MCP 的第三方 Agent CLI。
 
 ---
 
 ## 6. 验收标准（DoD）
 
-- **离线与真机冒烟用例**：[`tests/test_blender_orchestration.py`](../../tests/test_blender_orchestration.py)（9 项测试覆盖范式激活、Codex MCP flags 与自定义 CLI 注册、Poly Haven Mock、概念图 Mock、真实 `stdio` `blender-mcp` 握手、TTS JSON 响应处理、超大 `ImageContent` JSONL 读取、FFmpeg 序列封装 QC、真实 Blender 5.3.1 Metal 无头 Worker 冒烟）。
+- **离线与真机冒烟用例**：[`tests/test_blender_orchestration.py`](../../tests/test_blender_orchestration.py)（10 项测试覆盖范式激活、Codex MCP flags 与自定义 CLI 注册、Poly Haven Mock、概念图 Mock、真实 `stdio` `blender-mcp` 握手、TTS JSON 响应处理、超大 `ImageContent` JSONL 读取、FFmpeg 序列封装 QC、5 份 Skill 工作区同步检查、以及真实 Blender 5.3.1 Metal 无头 Worker 全套 `rk` 新工具链渲染冒烟）。
 - **生产交付门禁**：720p/1080p（Preview 20spp / Standard 36spp / Cinema 72spp）Cycles 或 EEVEE Metal 成片通过 `inspect_video_qc()`，画面无黑帧与严重穿模，支持基于 `scene.blend` 增量追改。

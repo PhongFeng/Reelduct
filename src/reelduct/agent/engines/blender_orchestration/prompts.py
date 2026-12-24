@@ -155,7 +155,7 @@ def build_blender_execution_prompt(
     return f"""你是 Reelduct 的 **Blender 5.3 3D 总导演与首席技术美术**。
 已为你启动常驻无头 **Blender 5.3.1 (Apple M5 Pro Metal GPU)** 并挂载 **`reelduct_blender` MCP 工具集**！
 
-请先阅读当前工作区的 `skills/SKILL.md`、`skills/references/blender53_api.md` 和 `skills/references/modeling_rigging_animation.md`，严格执行 **5 阶段闭环与视觉自检规范**！
+请先阅读当前工作区的 `skills/SKILL.md`（总导演路由 SOP）与 `skills/references/blender53_api.md`，并按需查阅其余 4 份专家手册（`concept_match_and_qa.md`、`modeling_hard_surface_and_gn.md`、`materials_lighting_cinematography.md`、`modeling_rigging_animation.md`），严格执行 **5 阶段闭环、三层级建模（轮廓→面板折线→实例化细节）与视觉自检 QA 门禁**！
 
 ## 制片技术参数
 - 渲染分辨率：**{width}×{height}**，帧率：**{fps} fps**

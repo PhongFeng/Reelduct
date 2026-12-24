@@ -367,6 +367,536 @@ def shade_smooth_with_bevel(obj: Any, bevel_width: float = 0.02, segments: int =
         poly.use_smooth = True
 
 
+def apply_hard_surface_stack(
+    obj: Any,
+    *,
+    mirror_axis: str | None = None,
+    solidify_thickness: float = 0.0,
+    boolean_cutters: Iterable[Any] | None = None,
+    boolean_solver: str = "EXACT",
+    bevel_width: float = 0.012,
+    bevel_segments: int = 3,
+    weighted_normal: bool = True,
+) -> dict[str, Any]:
+    """Apply the AAA non-destructive hard-surface modifier stack in Blender 5.3-safe order:
+    Mirror -> Solidify -> Boolean (EXACT, cutters hidden in COL_Booleans) -> Bevel -> Weighted Normal.
+
+    Note: In Blender 5.3, legacy `mesh.use_auto_smooth` was removed; sharp shading is driven cleanly
+    via `BEVEL` (limit_method='ANGLE') + `WEIGHTED_NORMAL` (`keep_sharp=True`) + smooth faces.
+    """
+    if obj.type != "MESH":
+        return {"object": obj.name, "modifiers": []}
+
+    # Apply non-uniform scale cleanly before booleans/bevels so widths remain accurate in meters
+    if any(abs(s - 1.0) > 1e-4 for s in obj.scale):
+        prev_active = bpy.context.view_layer.objects.active
+        for o in bpy.context.selected_objects:
+            o.select_set(False)
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        try:
+            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        except Exception:
+            pass
+        if prev_active is not None:
+            bpy.context.view_layer.objects.active = prev_active
+
+    added: list[str] = []
+    if mirror_axis:
+        m = obj.modifiers.new(name="Mirror", type="MIRROR")
+        ax = mirror_axis.upper()
+        m.use_axis = ("X" in ax, "Y" in ax, "Z" in ax)
+        m.use_clip = True
+        m.merge_threshold = 0.001
+        added.append(m.name)
+
+    if solidify_thickness > 0:
+        sol = obj.modifiers.new(name="Solidify", type="SOLIDIFY")
+        sol.thickness = float(solidify_thickness)
+        sol.offset = -1.0
+        added.append(sol.name)
+
+    if boolean_cutters:
+        solver_id = boolean_solver.upper()
+        if solver_id not in ("EXACT", "FLOAT", "MANIFOLD"):
+            solver_id = "EXACT"
+        for idx, cutter in enumerate(boolean_cutters, start=1):
+            if cutter is None or cutter.type != "MESH":
+                continue
+            link_to_collection(cutter, "COL_Booleans")
+            cutter.display_type = "WIRE"
+            cutter.hide_render = True
+            cutter.hide_viewport = True
+            bm = obj.modifiers.new(name=f"Boolean_{idx:02d}", type="BOOLEAN")
+            bm.operation = "DIFFERENCE"
+            bm.object = cutter
+            try:
+                bm.solver = solver_id
+            except Exception:
+                pass
+            added.append(bm.name)
+
+    if bevel_width > 0:
+        bev = obj.modifiers.new(name="Bevel", type="BEVEL")
+        bev.width = float(bevel_width)
+        bev.segments = int(bevel_segments)
+        bev.limit_method = "ANGLE"
+        bev.angle_limit = math.radians(30.0)
+        bev.harden_normals = False
+        added.append(bev.name)
+
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+
+    if weighted_normal:
+        wn = obj.modifiers.new(name="WeightedNormal", type="WEIGHTED_NORMAL")
+        wn.keep_sharp = True
+        added.append(wn.name)
+
+    return {"object": obj.name, "modifiers": added}
+
+
+def make_weathered_pbr_material(
+    name: str,
+    *,
+    base_color: tuple[float, float, float] = (0.42, 0.46, 0.52),
+    wear_color: tuple[float, float, float] | None = None,
+    dirt_color: tuple[float, float, float] = (0.07, 0.06, 0.05),
+    metallic: float = 0.2,
+    roughness: float = 0.45,
+    wear_amount: float = 0.35,
+    dirt_amount: float = 0.30,
+    noise_scale: float = 12.0,
+    panel_variation: float = 0.08,
+    coat_weight: float = 0.0,
+    sheen_weight: float = 0.0,
+) -> Any:
+    """Create a Blender 5.3 procedural PBR material with per-object panel value contrast,
+    AO cavity dirt, edge-wear highlights, and micro-roughness breakup (zero flat CG look!).
+    """
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (960, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (640, 0)
+    bsdf.inputs["Metallic"].default_value = float(metallic)
+    if "Coat Weight" in bsdf.inputs and coat_weight > 0:
+        bsdf.inputs["Coat Weight"].default_value = float(coat_weight)
+    if "Sheen Weight" in bsdf.inputs and sheen_weight > 0:
+        bsdf.inputs["Sheen Weight"].default_value = float(sheen_weight)
+
+    # 1. Per-object subtle panel value/hue variation via Object Info Random
+    obj_info = nt.nodes.new("ShaderNodeObjectInfo")
+    obj_info.location = (-680, 320)
+    var_map = nt.nodes.new("ShaderNodeMapRange")
+    var_map.location = (-460, 320)
+    var_map.inputs["From Min"].default_value = 0.0
+    var_map.inputs["From Max"].default_value = 1.0
+    var_map.inputs["To Min"].default_value = max(0.7, 1.0 - float(panel_variation))
+    var_map.inputs["To Max"].default_value = min(1.3, 1.0 + float(panel_variation))
+    nt.links.new(obj_info.outputs["Random"], var_map.inputs["Value"])
+
+    hsv = nt.nodes.new("ShaderNodeHueSaturation")
+    hsv.location = (-220, 300)
+    hsv.inputs["Color"].default_value = (*base_color, 1.0)
+    nt.links.new(var_map.outputs["Result"], hsv.inputs["Value"])
+
+    # 2. Procedural noise for surface breakup + edge wear mask
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    tc.location = (-720, -40)
+    noise = nt.nodes.new("ShaderNodeTexNoise")
+    noise.location = (-480, -40)
+    noise.inputs["Scale"].default_value = float(noise_scale)
+    noise.inputs["Detail"].default_value = 6.0
+    noise.inputs["Roughness"].default_value = 0.6
+    nt.links.new(tc.outputs["Object"], noise.inputs["Vector"])
+
+    # 3. Cavity dirt from Ambient Occlusion (inverted AO darkens crevices & raises roughness)
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.location = (-240, 80)
+    ao.samples = 8
+    ao.inputs["Distance"].default_value = 0.35
+    ao_inv = nt.nodes.new("ShaderNodeMath")
+    ao_inv.operation = "SUBTRACT"
+    ao_inv.location = (-20, 120)
+    ao_inv.inputs[0].default_value = 1.0
+    nt.links.new(ao.outputs["AO"], ao_inv.inputs[1])
+
+    dirt_scale = nt.nodes.new("ShaderNodeMath")
+    dirt_scale.operation = "MULTIPLY"
+    dirt_scale.location = (160, 120)
+    dirt_scale.inputs[1].default_value = float(max(0.0, min(1.0, dirt_amount)))
+    nt.links.new(ao_inv.outputs["Value"], dirt_scale.inputs[0])
+
+    mix_dirt = nt.nodes.new("ShaderNodeMix")
+    mix_dirt.data_type = "RGBA"
+    mix_dirt.location = (220, 300)
+    mix_dirt.inputs[7].default_value = (*dirt_color, 1.0)
+    nt.links.new(dirt_scale.outputs["Value"], mix_dirt.inputs[0])
+    nt.links.new(hsv.outputs["Color"], mix_dirt.inputs[6])
+
+    # 4. Edge wear from Geometry Pointiness modulated by procedural noise
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    geom.location = (-480, -280)
+    wear_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    wear_ramp.location = (-220, -280)
+    wear_ramp.color_ramp.elements[0].position = 0.51
+    wear_ramp.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
+    wear_ramp.color_ramp.elements[1].position = 0.60
+    wear_ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(geom.outputs["Pointiness"], wear_ramp.inputs["Fac"])
+
+    wear_mul = nt.nodes.new("ShaderNodeMath")
+    wear_mul.operation = "MULTIPLY"
+    wear_mul.location = (40, -240)
+    nt.links.new(wear_ramp.outputs["Color"], wear_mul.inputs[0])
+    nt.links.new(noise.outputs["Fac"], wear_mul.inputs[1])
+
+    wear_amt = nt.nodes.new("ShaderNodeMath")
+    wear_amt.operation = "MULTIPLY"
+    wear_amt.location = (220, -240)
+    wear_amt.inputs[1].default_value = float(max(0.0, min(1.0, wear_amount)))
+    nt.links.new(wear_mul.outputs["Value"], wear_amt.inputs[0])
+
+    resolved_wear = wear_color or (
+        min(1.0, base_color[0] * 1.38 + 0.14),
+        min(1.0, base_color[1] * 1.38 + 0.14),
+        min(1.0, base_color[2] * 1.38 + 0.14),
+    )
+    mix_wear = nt.nodes.new("ShaderNodeMix")
+    mix_wear.data_type = "RGBA"
+    mix_wear.location = (430, 260)
+    mix_wear.inputs[7].default_value = (*resolved_wear, 1.0)
+    nt.links.new(wear_amt.outputs["Value"], mix_wear.inputs[0])
+    nt.links.new(mix_dirt.outputs[2], mix_wear.inputs[6])
+    nt.links.new(mix_wear.outputs[2], bsdf.inputs["Base Color"])
+
+    # 5. Micro roughness variation + subtle procedural bump
+    r_map = nt.nodes.new("ShaderNodeMapRange")
+    r_map.location = (220, -40)
+    r_map.inputs["From Min"].default_value = 0.25
+    r_map.inputs["From Max"].default_value = 0.75
+    r_map.inputs["To Min"].default_value = max(0.05, float(roughness) - 0.10)
+    r_map.inputs["To Max"].default_value = min(0.98, float(roughness) + 0.14)
+    nt.links.new(noise.outputs["Fac"], r_map.inputs["Value"])
+    nt.links.new(r_map.outputs["Result"], bsdf.inputs["Roughness"])
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.location = (430, -180)
+    bump.inputs["Strength"].default_value = 0.06
+    bump.inputs["Distance"].default_value = 0.005
+    nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
+def make_stylized_toon_material(
+    name: str,
+    *,
+    base_color: tuple[float, float, float] = (0.24, 0.56, 0.92),
+    rim_color: tuple[float, float, float] = (1.0, 0.86, 0.62),
+    rim_strength: float = 0.45,
+    roughness: float = 0.72,
+) -> Any:
+    """Create a vibrant stylized PBR + Fresnel rim-light material compatible with both Cycles & EEVEE AgX."""
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name=name)
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (560, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (220, 0)
+    bsdf.inputs["Base Color"].default_value = (*base_color, 1.0)
+    bsdf.inputs["Roughness"].default_value = float(roughness)
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.22
+
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.location = (-360, -180)
+    lw.inputs["Blend"].default_value = 0.28
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.location = (-120, -180)
+    ramp.color_ramp.elements[0].position = 0.58
+    ramp.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
+    ramp.color_ramp.elements[1].position = 0.84
+    ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(lw.outputs["Facing"], ramp.inputs["Fac"])
+
+    rim_mul = nt.nodes.new("ShaderNodeMath")
+    rim_mul.operation = "MULTIPLY"
+    rim_mul.location = (60, -180)
+    rim_mul.inputs[1].default_value = float(rim_strength)
+    nt.links.new(ramp.outputs["Color"], rim_mul.inputs[0])
+
+    if "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = (*rim_color, 1.0)
+    if "Emission Strength" in bsdf.inputs:
+        nt.links.new(rim_mul.outputs["Value"], bsdf.inputs["Emission Strength"])
+
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
+# ----------------------------------------- Geometry Nodes & Procedural Assets
+def create_cable_or_pipe(
+    name: str,
+    points: list[tuple[float, float, float]],
+    *,
+    radius: float = 0.025,
+    resolution: int = 12,
+    mat: Any | None = None,
+    collection: str = "Environment",
+) -> Any:
+    """Create a smooth parametric cable, hose, or pipe along 3D control points via Blender 5.3 Geometry Nodes."""
+    if len(points) < 2:
+        raise ValueError("create_cable_or_pipe requires at least 2 control points")
+    curve_data = bpy.data.curves.new(name=f"{name}_Curve", type="CURVE")
+    curve_data.dimensions = "3D"
+    curve_data.resolution_u = 16
+    spline = curve_data.splines.new(type="NURBS")
+    spline.points.add(len(points) - 1)
+    for idx, pt in enumerate(points):
+        spline.points[idx].co = (float(pt[0]), float(pt[1]), float(pt[2]), 1.0)
+    spline.use_endpoint_u = True
+    spline.order_u = min(4, len(points))
+
+    obj = bpy.data.objects.new(name=name, object_data=curve_data)
+    link_to_collection(obj, collection)
+
+    mod = obj.modifiers.new(name="GN_Curve_Pipe", type="NODES")
+    gn = bpy.data.node_groups.new(name=f"GN_Pipe_{name}", type="GeometryNodeTree")
+    mod.node_group = gn
+    gn.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    gn.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+
+    gin = gn.nodes.new("NodeGroupInput")
+    gin.location = (-420, 0)
+    gout = gn.nodes.new("NodeGroupOutput")
+    gout.location = (420, 0)
+    prof = gn.nodes.new("GeometryNodeCurvePrimitiveCircle")
+    prof.location = (-200, -180)
+    prof.inputs["Resolution"].default_value = max(6, int(resolution))
+    prof.inputs["Radius"].default_value = float(radius)
+    c2m = gn.nodes.new("GeometryNodeCurveToMesh")
+    c2m.location = (40, 0)
+    if "Fill Caps" in c2m.inputs:
+        c2m.inputs["Fill Caps"].default_value = True
+
+    gn.links.new(gin.outputs["Geometry"], c2m.inputs["Curve"])
+    gn.links.new(prof.outputs["Curve"], c2m.inputs["Profile Curve"])
+
+    last_out = c2m.outputs["Mesh"]
+    if mat is not None:
+        set_mat = gn.nodes.new("GeometryNodeSetMaterial")
+        set_mat.location = (220, 0)
+        set_mat.inputs["Material"].default_value = mat
+        gn.links.new(last_out, set_mat.inputs["Geometry"])
+        last_out = set_mat.outputs["Geometry"]
+    gn.links.new(last_out, gout.inputs["Geometry"])
+    return obj
+
+
+def scatter_instances_gn(
+    surface_obj: Any,
+    instance_obj: Any,
+    *,
+    name: str = "GN_Scatter_Props",
+    density: float = 0.8,
+    min_distance: float = 0.35,
+    scale_min: float = 0.8,
+    scale_max: float = 1.25,
+    slope_min_z: float = 0.7,
+    seed: int = 42,
+    join_original: bool = True,
+) -> Any:
+    """Attach a reusable Blender 5.3 Geometry Nodes Poisson-Disk surface scatter modifier
+    with upward-slope culling, random Z rotation, and uniform scale variation.
+    """
+    mod = surface_obj.modifiers.new(name=name, type="NODES")
+    gn = bpy.data.node_groups.new(name=name, type="GeometryNodeTree")
+    mod.node_group = gn
+    gn.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    gn.interface.new_socket(name="Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+
+    gin = gn.nodes.new("NodeGroupInput")
+    gin.location = (-680, 0)
+    gout = gn.nodes.new("NodeGroupOutput")
+    gout.location = (660, 0)
+
+    # Slope filter: keep only faces with Normal.Z > slope_min_z
+    nrm = gn.nodes.new("GeometryNodeInputNormal")
+    nrm.location = (-680, -240)
+    sep = gn.nodes.new("ShaderNodeSeparateXYZ")
+    sep.location = (-500, -240)
+    cmp = gn.nodes.new("FunctionNodeCompare")
+    cmp.data_type = "FLOAT"
+    cmp.operation = "GREATER_THAN"
+    cmp.location = (-320, -240)
+    cmp.inputs["B"].default_value = float(slope_min_z)
+    gn.links.new(nrm.outputs["Normal"], sep.inputs["Vector"])
+    gn.links.new(sep.outputs["Z"], cmp.inputs["A"])
+
+    dist = gn.nodes.new("GeometryNodeDistributePointsOnFaces")
+    dist.distribute_method = "POISSON"
+    dist.location = (-120, 40)
+    if "Distance Min" in dist.inputs:
+        dist.inputs["Distance Min"].default_value = float(min_distance)
+    if "Density Max" in dist.inputs:
+        dist.inputs["Density Max"].default_value = float(density)
+    if "Seed" in dist.inputs:
+        dist.inputs["Seed"].default_value = int(seed)
+    gn.links.new(gin.outputs["Geometry"], dist.inputs["Mesh"])
+    gn.links.new(cmp.outputs["Result"], dist.inputs["Selection"])
+
+    obj_node = gn.nodes.new("GeometryNodeObjectInfo")
+    obj_node.location = (-120, -220)
+    obj_node.transform_space = "RELATIVE"
+    obj_node.inputs["Object"].default_value = instance_obj
+
+    rand_rot = gn.nodes.new("FunctionNodeRandomValue")
+    rand_rot.data_type = "FLOAT"
+    rand_rot.location = (-120, -400)
+    rand_rot.inputs["Min"].default_value = 0.0
+    rand_rot.inputs["Max"].default_value = math.tau
+    rand_rot.inputs["Seed"].default_value = int(seed) + 7
+    comb_rot = gn.nodes.new("ShaderNodeCombineXYZ")
+    comb_rot.location = (60, -400)
+    gn.links.new(rand_rot.outputs["Value"], comb_rot.inputs["Z"])
+
+    rand_sc = gn.nodes.new("FunctionNodeRandomValue")
+    rand_sc.data_type = "FLOAT"
+    rand_sc.location = (-120, -560)
+    rand_sc.inputs["Min"].default_value = float(scale_min)
+    rand_sc.inputs["Max"].default_value = float(scale_max)
+    rand_sc.inputs["Seed"].default_value = int(seed) + 19
+    comb_sc = gn.nodes.new("ShaderNodeCombineXYZ")
+    comb_sc.location = (60, -560)
+    for ax in ("X", "Y", "Z"):
+        gn.links.new(rand_sc.outputs["Value"], comb_sc.inputs[ax])
+
+    inst = gn.nodes.new("GeometryNodeInstanceOnPoints")
+    inst.location = (240, 40)
+    gn.links.new(dist.outputs["Points"], inst.inputs["Points"])
+    gn.links.new(obj_node.outputs["Geometry"], inst.inputs["Instance"])
+    gn.links.new(comb_rot.outputs["Vector"], inst.inputs["Rotation"])
+    gn.links.new(comb_sc.outputs["Vector"], inst.inputs["Scale"])
+
+    if join_original:
+        join = gn.nodes.new("GeometryNodeJoinGeometry")
+        join.location = (460, 40)
+        gn.links.new(gin.outputs["Geometry"], join.inputs["Geometry"])
+        gn.links.new(inst.outputs["Instances"], join.inputs["Geometry"])
+        gn.links.new(join.outputs["Geometry"], gout.inputs["Geometry"])
+    else:
+        gn.links.new(inst.outputs["Instances"], gout.inputs["Geometry"])
+    return mod
+
+
+# ----------------------------------------- Volumetrics & Blender 5.3 Compositor
+def setup_volumetric_atmosphere(
+    *,
+    name: str = "SM_Volume_Atmosphere",
+    bounds_center: tuple[float, float, float] = (0.0, 0.0, 2.5),
+    bounds_size: tuple[float, float, float] = (18.0, 18.0, 10.0),
+    density: float = 0.012,
+    anisotropy: float = 0.62,
+    color: tuple[float, float, float] = (0.90, 0.94, 1.0),
+    collection: str = "Lighting",
+) -> Any:
+    """Create a bounded Volume Scatter atmosphere box (adds light shafts & depth haze WITHOUT extinguishing distant sun/HDRI)."""
+    old = bpy.data.objects.get(name)
+    if old is not None:
+        bpy.data.objects.remove(old, do_unlink=True)
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=bounds_center)
+    box = bpy.context.active_object
+    box.name = name
+    box.scale = Vector(bounds_size)
+    box.display_type = "WIRE"
+    link_to_collection(box, collection)
+
+    mat = bpy.data.materials.get(f"MAT_{name}") or bpy.data.materials.new(name=f"MAT_{name}")
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (320, 0)
+    vol = nt.nodes.new("ShaderNodeVolumeScatter")
+    vol.location = (60, 0)
+    vol.inputs["Color"].default_value = (*color, 1.0)
+    vol.inputs["Density"].default_value = float(density)
+    vol.inputs["Anisotropy"].default_value = float(anisotropy)
+    nt.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+    assign_material(box, mat)
+    return box
+
+
+def setup_compositor_beauty_stack(
+    *,
+    glare_type: str = "Fog Glow",
+    glare_strength: float = 0.22,
+    glare_threshold: float = 1.2,
+    glare_size: float = 0.65,
+    lift: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    gamma: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    gain: tuple[float, float, float] = (1.0, 1.0, 1.0),
+) -> dict[str, Any]:
+    """Configure a Blender 5.3-native AgX-aware Compositor Beauty Stack (Glare + Lift/Gamma/Gain Color Balance).
+
+    Uses Blender 5.3's `scene.compositing_node_group` + socket-driven `CompositorNodeGlare` & `CompositorNodeColorBalance`
+    (avoiding legacy 4.x `scene.node_tree` and deprecated property attribute errors!).
+    """
+    scene = bpy.context.scene
+    cg = bpy.data.node_groups.get("Reelduct_Beauty_Comp")
+    if cg is None:
+        cg = bpy.data.node_groups.new(name="Reelduct_Beauty_Comp", type="CompositorNodeTree")
+    cg.nodes.clear()
+    if not any(s.name == "Image" and s.in_out == "OUTPUT" for s in cg.interface.items_tree):
+        cg.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    scene.compositing_node_group = cg
+
+    rl = cg.nodes.new("CompositorNodeRLayers")
+    rl.location = (-360, 0)
+    gl = cg.nodes.new("CompositorNodeGlare")
+    gl.location = (-60, 0)
+    for sock_name, val in (
+        ("Type", glare_type),
+        ("Quality", "High"),
+        ("Threshold", float(glare_threshold)),
+        ("Strength", float(glare_strength)),
+        ("Size", float(glare_size)),
+    ):
+        if sock_name in gl.inputs:
+            try:
+                gl.inputs[sock_name].default_value = val
+            except Exception:
+                pass
+
+    cb = cg.nodes.new("CompositorNodeColorBalance")
+    cb.location = (220, 0)
+    if "Type" in cb.inputs:
+        try:
+            cb.inputs["Type"].default_value = "Lift/Gamma/Gain"
+        except Exception:
+            pass
+    rgba_targets = {"Lift": (*lift, 1.0), "Gamma": (*gamma, 1.0), "Gain": (*gain, 1.0)}
+    for inp in cb.inputs:
+        if inp.type == "RGBA" and inp.name in rgba_targets:
+            inp.default_value = rgba_targets[inp.name]
+
+    out = cg.nodes.new("NodeGroupOutput")
+    out.location = (520, 0)
+
+    cg.links.new(rl.outputs["Image"], gl.inputs["Image"])
+    cg.links.new(gl.outputs["Image"], cb.inputs["Image"])
+    cg.links.new(cb.outputs["Image"], out.inputs["Image"])
+    return {"node_group": cg.name, "glare_type": glare_type, "glare_strength": glare_strength}
+
+
 # ------------------------------------------------------- Blender 5.3 Animations
 def get_action_fcurves(action: Any) -> list[Any]:
     """Blender 5.3-safe F-Curve collector (handles Slotted/Layered Actions AND legacy 4.x)."""

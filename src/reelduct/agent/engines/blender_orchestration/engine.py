@@ -124,8 +124,12 @@ class BlenderOrchestrationEngine(VideoEngine):
             agents_md = ws / "AGENTS.md"
             agents_md.write_text(
                 "# Reelduct Blender 5.3 Project Workspace\n"
-                "Follow `skills/SKILL.md`, `skills/references/blender53_api.md`, and "
-                "`skills/references/modeling_rigging_animation.md` for all 3D modeling, rigging, animation, and rendering.\n",
+                "Follow `skills/SKILL.md` (Director-Router SOP) and its 5 Blender 5.3 specialist references:\n"
+                "- `skills/references/blender53_api.md` (Blender 5.3 breaking APIs & `rk` production kit)\n"
+                "- `skills/references/concept_match_and_qa.md` (Concept-to-3D convergence & QA gate)\n"
+                "- `skills/references/modeling_hard_surface_and_gn.md` (Hard-surface modifier stack, greebles, composition & Geometry Nodes)\n"
+                "- `skills/references/materials_lighting_cinematography.md` (Grounded PBR, weathering/toon shaders, Kelvin lights, volumetrics & 5.3 Compositor)\n"
+                "- `skills/references/modeling_rigging_animation.md` (Articulated/mechanical rigs, walk cycles & Qwen3-TTS audio-driven animation)\n",
                 encoding="utf-8",
             )
         return ws
