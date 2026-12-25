@@ -552,6 +552,7 @@ async def _run_agy_orchestrator(
     write_agy_mcp_plugin(workspace, mcp_spec)
     clean_model = model.strip().split("\t", 1)[0].strip()
     clean_effort = reasoning_effort.strip().lower()
+    model_embeds_effort = any(clean_model.lower().endswith(sfx) for sfx in ("-none", "-low", "-medium", "-high", "-xhigh", "-max"))
     cmd = [
         agy_bin,
         "-p",
@@ -568,7 +569,7 @@ async def _run_agy_orchestrator(
         cmd.extend(["--conversation", conversation_id])
     if clean_model:
         cmd.extend(["--model", clean_model])
-    if clean_effort in ("none", "low", "medium", "high", "xhigh", "max"):
+    if clean_effort in ("none", "low", "medium", "high", "xhigh", "max") and not model_embeds_effort:
         cmd.extend(["--effort", clean_effort])
 
     await emit(
@@ -599,6 +600,7 @@ async def _run_agy_orchestrator(
     )
     stderr_lines: list[str] = []
     agy_errors: list[str] = []
+    raw_stdout_lines: list[str] = []
     stream_is_error = False
 
     async def _read_stdout() -> None:
@@ -610,6 +612,10 @@ async def _run_agy_orchestrator(
             line = raw.decode("utf-8", errors="replace").strip()
             ev = parse_agy_json_line(line)
             if not ev:
+                if line:
+                    raw_stdout_lines.append(line)
+                    if len(raw_stdout_lines) > 40:
+                        raw_stdout_lines.pop(0)
                 continue
             if ev.get("conversation_id"):
                 res.agy_conversation_id = str(ev["conversation_id"])
@@ -674,8 +680,12 @@ async def _run_agy_orchestrator(
         res.returncode = 1
     if agy_errors:
         res.stderr_tail = " | ".join(dict.fromkeys(agy_errors))
-    else:
+    elif stderr_lines:
         res.stderr_tail = "\n".join(stderr_lines[-25:])
+    elif raw_stdout_lines and res.returncode != 0:
+        res.stderr_tail = "\n".join(raw_stdout_lines[-20:])
+    else:
+        res.stderr_tail = ""
     if cancel_event.is_set():
         raise asyncio.CancelledError("Cancelled during Antigravity 3D orchestration")
     return res

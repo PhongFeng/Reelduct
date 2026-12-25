@@ -682,8 +682,17 @@ class BlenderWorkerServer:
         # Run pre-render sanitizer to prevent purple missing-sequence screens, blurry displays & eye-bone flickers!
         self._sanitize_scene_before_render(f_start, f_end)
 
-        # Clear stale frames if range changed or overwrite requested
-        if bool(params.get("clean_frames", True)):
+        # Persist a fresh scene.blend checkpoint before long frame rendering so daemon restarts can resume!
+        try:
+            bpy.ops.wm.save_as_mainfile(filepath=str(self.workspace / "scene.blend"))
+        except Exception:
+            pass
+
+        resume_existing = bool(params.get("resume_existing_frames", False))
+        clean_frames = bool(params.get("clean_frames", True)) and not resume_existing
+
+        # Clear stale frames if range changed or overwrite requested (preserve when resuming from checkpoint!)
+        if clean_frames:
             for old in self.frames_dir.glob("*.png"):
                 old.unlink(missing_ok=True)
 
@@ -707,7 +716,15 @@ class BlenderWorkerServer:
         total = f_end - f_start + 1
         t0 = time.time()
         rendered = 0
+        skipped = 0
+        newly_rendered = 0
         for frame in range(f_start, f_end + 1):
+            out_frame = self.frames_dir / f"frame_{frame:04d}.png"
+            if resume_existing and out_frame.is_file() and out_frame.stat().st_size >= 4096:
+                skipped += 1
+                rendered += 1
+                continue
+
             scene.frame_set(frame)
             # Apply timeline camera marker binding manually so frame-by-frame render respects multi-cam cuts
             active_marker_cam = None
@@ -719,13 +736,13 @@ class BlenderWorkerServer:
             if active_marker_cam is not None:
                 scene.camera = active_marker_cam
 
-            out_frame = self.frames_dir / f"frame_{frame:04d}.png"
             scene.render.filepath = str(out_frame)
             bpy.ops.render.render(write_still=True)
             rendered += 1
-            if rendered == 1 or rendered == total or rendered % max(1, min(6, total // 10 or 1)) == 0:
+            newly_rendered += 1
+            if newly_rendered == 1 or rendered == total or newly_rendered % max(1, min(6, total // 10 or 1)) == 0:
                 elapsed = time.time() - t0
-                fps_rate = rendered / max(0.01, elapsed)
+                fps_rate = newly_rendered / max(0.01, elapsed)
                 eta = (total - rendered) / max(0.01, fps_rate)
                 progress_file.write_text(
                     json.dumps(
@@ -736,6 +753,7 @@ class BlenderWorkerServer:
                             "pct": round(rendered / float(total), 3),
                             "elapsed_sec": round(elapsed, 1),
                             "eta_sec": round(eta, 1),
+                            "resumed_skipped_frames": skipped,
                         }
                     ),
                     encoding="utf-8",
@@ -746,6 +764,8 @@ class BlenderWorkerServer:
             "frame_start": f_start,
             "frame_end": f_end,
             "rendered_frames": rendered,
+            "newly_rendered_frames": newly_rendered,
+            "resumed_skipped_frames": skipped,
             "width": width,
             "height": height,
             "elapsed_sec": round(time.time() - t0, 2),

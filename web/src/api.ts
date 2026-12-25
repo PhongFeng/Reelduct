@@ -782,6 +782,23 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+  resumeRun: (
+    projectId: string,
+    runId: string,
+    payload: {
+      cli_backend?: string;
+      model?: string;
+      reasoning_effort?: string;
+      resume_checkpoint?: boolean;
+    } = {}
+  ) =>
+    apiFetch<{ project: ProjectSummary; run: RunRecord; message: ChatMessage; dispatched: boolean }>(
+      `/api/studio/projects/${projectId}/runs/${runId}/resume`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
   updateProject: (
     projectId: string,
     payload: {

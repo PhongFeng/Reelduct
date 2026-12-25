@@ -43,13 +43,31 @@ class ConnectedNode:
 
 
 class NodeHub:
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, *, disconnect_grace_sec: float = 25.0) -> None:
         self.db = db
+        self.disconnect_grace_sec = max(0.0, float(disconnect_grace_sec))
         self._nodes: dict[str, ConnectedNode] = {}
         self._run_subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
         self._studio_subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._inspect_futures: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self._disconnect_timers: dict[str, asyncio.Task[None]] = {}
         self._lock = asyncio.Lock()
+
+    async def shutdown(self) -> None:
+        timers = list(self._disconnect_timers.values())
+        self._disconnect_timers.clear()
+        for t in timers:
+            t.cancel()
+        if timers:
+            await asyncio.gather(*timers, return_exceptions=True)
+
+    def _fail_interrupted_run(self, run: dict[str, Any], *, title: str, err: str) -> None:
+        self.db.update_run(run["id"], status="failed", stage="failed", error=err, finished_at=utc_now())
+        self.db.update_project(run["project_id"], status="failed")
+        ev = self.db.append_run_event(run["id"], stage="failed", kind="error", title=title, detail=err)
+        self._publish_run(run["id"], {"event": "log", "data": ev})
+        self._publish_run(run["id"], {"event": "done", "data": {"status": "failed", "error": err}})
+        self.publish_studio("project.updated", {"project_id": run["project_id"], "status": "failed", "run_id": run["id"]})
 
     # ------------------------------------------------------ Browser SSE pubsub
     def subscribe_run(self, run_id: str) -> asyncio.Queue[dict[str, Any]]:
@@ -90,6 +108,9 @@ class NodeHub:
     # ------------------------------------------------------- Node WS lifecycle
     async def register_node(self, ws: WebSocket, hello: NodeHelloMessage) -> ConnectedNode:
         async with self._lock:
+            pending_timer = self._disconnect_timers.pop(hello.node_id, None)
+            if pending_timer is not None:
+                pending_timer.cancel()
             old = self._nodes.get(hello.node_id)
             if old and old.websocket is not ws:
                 try:
@@ -111,6 +132,27 @@ class NodeHub:
                 capabilities=hello.capabilities.model_dump(),
                 busy_run_id=hello.busy_run_id,
             )
+
+        # Reconcile runs previously marked running on this node:
+        # - If the daemon still owns `busy_run_id == run.id`, resume seamlessly without failing.
+        # - If the daemon restarted (`busy_run_id` is None or different), fail the interrupted run cleanly.
+        for run in self.db.list_running_runs_for_node(hello.node_id):
+            if hello.busy_run_id and hello.busy_run_id == run["id"]:
+                ev = self.db.append_run_event(
+                    run["id"],
+                    stage=run.get("stage") or "preparing",
+                    kind="status",
+                    title="算力节点已重连 · 任务无缝续传",
+                    detail=f"节点 {hello.node_id} 在宽限期内恢复连接，正在继续同步执行进度。",
+                )
+                self._publish_run(run["id"], {"event": "log", "data": ev})
+            else:
+                err = (
+                    f"算力节点 {hello.node_id} 已重启，原任务在阶段「{run.get('stage') or '执行中'}」中断；"
+                    "可点击「尝试恢复任务」从已保留断点续跑或重试。"
+                )
+                self._fail_interrupted_run(run, title="算力节点重启导致中断", err=err)
+
         welcome = ServerWelcomeMessage(
             server_version=__version__,
             evolution_rules=self.db.list_evolution_rules(enabled_only=True),
@@ -120,21 +162,52 @@ class NodeHub:
         await self.try_dispatch()
         return conn
 
+    async def _disconnect_grace_expire(self, node_id: str) -> None:
+        try:
+            await asyncio.sleep(self.disconnect_grace_sec)
+        except asyncio.CancelledError:
+            return
+        async with self._lock:
+            self._disconnect_timers.pop(node_id, None)
+            if node_id in self._nodes:
+                return
+        for run in self.db.list_running_runs_for_node(node_id):
+            err = (
+                f"算力节点 {node_id} 在任务执行中断开连接并超过 {int(round(self.disconnect_grace_sec))}s 未恢复；"
+                "节点恢复在线后可点击「尝试恢复任务」从断点续跑或重试。"
+            )
+            self._fail_interrupted_run(run, title="算力节点断线超时", err=err)
+
     async def unregister_node(self, node_id: str, ws: WebSocket) -> None:
         async with self._lock:
             current = self._nodes.get(node_id)
             if current is None or current.websocket is not ws:
                 return
             self._nodes.pop(node_id, None)
+            old_timer = self._disconnect_timers.pop(node_id, None)
+            if old_timer is not None:
+                old_timer.cancel()
         self.db.set_node_offline(node_id)
-        # Fail any run that was actively running on this node so UI does not stall forever.
-        for run in self.db.list_running_runs_for_node(node_id):
-            err = f"算力节点 {node_id} 在任务执行中断开连接，可重新发起执行。"
-            self.db.update_run(run["id"], status="failed", stage="failed", error=err, finished_at=utc_now())
-            self.db.update_project(run["project_id"], status="failed")
-            ev = self.db.append_run_event(run["id"], stage="failed", kind="error", title="算力节点断线", detail=err)
-            self._publish_run(run["id"], {"event": "log", "data": ev})
-            self._publish_run(run["id"], {"event": "done", "data": {"status": "failed", "error": err}})
+
+        running_runs = self.db.list_running_runs_for_node(node_id)
+        if running_runs:
+            if self.disconnect_grace_sec > 0.0:
+                grace_s = int(round(self.disconnect_grace_sec))
+                for run in running_runs:
+                    ev = self.db.append_run_event(
+                        run["id"],
+                        stage=run.get("stage") or "preparing",
+                        kind="warning",
+                        title="算力节点暂时失联 · 等待重连恢复",
+                        detail=f"节点 {node_id} 断开连接，若 {grace_s}s 内自动重连将无缝续传，超时后可一键恢复任务。",
+                    )
+                    self._publish_run(run["id"], {"event": "log", "data": ev})
+                self._disconnect_timers[node_id] = asyncio.create_task(self._disconnect_grace_expire(node_id))
+            else:
+                for run in running_runs:
+                    err = f"算力节点 {node_id} 在任务执行中断开连接，可点击「尝试恢复任务」重新发起执行。"
+                    self._fail_interrupted_run(run, title="算力节点断线", err=err)
+
         node_row = self.db.get_node(node_id)
         if node_row:
             self.publish_studio("node.updated", node_row)
@@ -438,6 +511,7 @@ class NodeHub:
                     mode=run.get("mode") or "render",
                     prompt=run["prompt"],
                     is_followup=run["is_followup"],
+                    resume_checkpoint=bool(run_opts.get("resume_checkpoint")),
                     codex_thread_id=run["codex_thread_id"] or project["codex_thread_id"],
                     agy_conversation_id=project.get("agy_conversation_id"),
                     qoder_session_id=project.get("qoder_session_id"),

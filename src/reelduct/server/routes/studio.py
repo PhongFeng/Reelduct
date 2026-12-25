@@ -88,6 +88,13 @@ class UpdateDownloaderSettingsRequest(BaseModel):
     user_agent: str = Field(default="", max_length=400)
 
 
+class ResumeRunRequest(BaseModel):
+    cli_backend: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=120)
+    reasoning_effort: str | None = Field(default=None, max_length=20)
+    resume_checkpoint: bool = True
+
+
 def _check_direct_api_ready(db: Any, paradigm: str, opts: GenerationOptions, mode: str) -> None:
     if mode != "render":
         return
@@ -666,6 +673,94 @@ async def approve_script_and_render(
     db.append_run_event(run["id"], stage="queued", kind="status", title="脚本已审批 · 渲染任务入队", detail="等待算力节点按已审批脚本合成配音与成片", progress=0.02)
     await hub.try_dispatch()
     return {"project": db.get_project(project_id), "run": db.get_run(run["id"]), "message": msg}
+
+
+@router.post("/projects/{project_id}/runs/{run_id}/resume")
+async def resume_failed_run(
+    project_id: str,
+    run_id: str,
+    body: ResumeRunRequest,
+    request: Request,
+    _: str = Depends(require_operator_dep),
+) -> dict[str, Any]:
+    """One-click resume/retry of an interrupted, failed, or cancelled run (same Agent or switched Agent)."""
+    db = request.app.state.db
+    hub = request.app.state.hub
+    project = db.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    orig_run = db.get_run(run_id)
+    if not orig_run or orig_run["project_id"] != project_id:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if orig_run["status"] not in ("failed", "cancelled"):
+        raise HTTPException(status_code=400, detail="仅失败或已中止的任务支持恢复重试")
+    for r in db.list_runs(project_id):
+        if r["status"] in ("queued", "running"):
+            raise HTTPException(status_code=409, detail="当前项目已有任务在执行中，请等待完成或先中止")
+
+    base_opts = dict(orig_run.get("options") or {})
+    if body.cli_backend is not None and body.cli_backend.strip():
+        base_opts["cli_backend"] = body.cli_backend.strip()
+    elif project.get("cli_backend"):
+        base_opts["cli_backend"] = project["cli_backend"]
+    if body.model is not None:
+        base_opts["model"] = body.model.strip()
+    elif project.get("model") and base_opts.get("cli_backend") == project.get("cli_backend"):
+        base_opts["model"] = project["model"]
+    if body.reasoning_effort is not None and body.reasoning_effort.strip() in ("low", "medium", "high"):
+        base_opts["reasoning_effort"] = body.reasoning_effort.strip()
+    run_mode = orig_run.get("mode") or "render"
+    base_opts["resume_checkpoint"] = bool(body.resume_checkpoint and run_mode == "render")
+
+    opts = GenerationOptions.model_validate(base_opts)
+    if project["paradigm"] == "native_multimodal":
+        opts = opts.model_copy(update={"cli_backend": "qoder"})
+    _check_direct_api_ready(db, project["paradigm"], opts, run_mode)
+
+    db.update_project(
+        project_id,
+        cli_backend=opts.cli_backend,
+        model=opts.model,
+        reasoning_effort=opts.reasoning_effort,
+        status="queued",
+    )
+    use_codex_thread = project.get("codex_thread_id") if opts.cli_backend == "codex" else None
+    new_run = db.create_run(
+        project_id=project_id,
+        prompt=orig_run["prompt"] or project["title"],
+        options=opts.model_dump(),
+        paradigm=project["paradigm"],
+        mode=run_mode,
+        is_followup=bool(orig_run.get("is_followup")) and (
+            (opts.cli_backend == "codex" and bool(project.get("codex_thread_id")))
+            or (opts.cli_backend == "antigravity" and bool(project.get("agy_conversation_id")))
+            or (opts.cli_backend == "qoder" and bool(project.get("qoder_session_id")))
+        ),
+        codex_thread_id=use_codex_thread,
+    )
+    resume_note = (
+        f"↻ 尝试恢复中断任务（{opts.cli_backend}"
+        + (f" · {opts.model}" if opts.model else "")
+        + (" · 断点续渲" if opts.resume_checkpoint else "")
+        + "）"
+    )
+    msg = db.add_message(project_id, role="user", content=resume_note, run_id=new_run["id"])
+    db.append_run_event(
+        new_run["id"],
+        stage="queued",
+        kind="status",
+        title="任务恢复入队",
+        detail=f"从任务 {run_id} 恢复执行（Agent={opts.cli_backend}" + (" · 启用断点续渲" if opts.resume_checkpoint else "") + "）",
+        progress=0.02,
+        meta={"resumed_from": run_id, "resume_checkpoint": opts.resume_checkpoint},
+    )
+    dispatched = await hub.try_dispatch()
+    return {
+        "project": db.get_project(project_id),
+        "run": db.get_run(new_run["id"]),
+        "message": msg,
+        "dispatched": dispatched,
+    }
 
 
 @router.delete("/projects/{project_id}")

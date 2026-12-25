@@ -112,6 +112,7 @@ class RunDispatchMessage(BaseModel):
     mode: RunMode = "render"
     prompt: str
     is_followup: bool = False
+    resume_checkpoint: bool = False
     codex_thread_id: str | None = None
     agy_conversation_id: str | None = None
     qoder_session_id: str | None = None

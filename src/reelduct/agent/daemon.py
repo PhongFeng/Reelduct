@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import json
 import logging
 import os
@@ -138,9 +139,13 @@ class ReelductAgentDaemon:
         }
         self._busy_run_id: str | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
+        self._pending_cancels: set[str] = set()
         self._active_task: asyncio.Task[None] | None = None
         self._ws: Any = None
         self._send_lock = asyncio.Lock()
+        self._pending_messages: deque[str] = deque()
+        self._max_pending_messages: int = 250
+        self._heartbeat_interval_sec: float = 15.0
 
     async def probe_capabilities(self) -> NodeCapabilities:
         env = self.config.build_env()
@@ -493,10 +498,80 @@ class ReelductAgentDaemon:
             voices=voices,
         )
 
-    async def _send(self, msg_json: str) -> None:
+    def _enqueue_pending(self, msg_json: str) -> None:
+        """Buffer an outbound protocol frame while WS is disconnected without losing terminal frames."""
+        if len(self._pending_messages) >= self._max_pending_messages:
+            # Drop the oldest non-terminal `run.event` frame first so `run.completed`/`run.failed`/`run.cancelled` survive.
+            dropped = False
+            for idx, existing in enumerate(self._pending_messages):
+                if '"type":"run.event"' in existing or '"type": "run.event"' in existing:
+                    del self._pending_messages[idx]
+                    dropped = True
+                    break
+            if not dropped:
+                self._pending_messages.popleft()
+        self._pending_messages.append(msg_json)
+
+    async def _send(self, msg_json: str, *, queue_on_disconnect: bool = True) -> bool:
         async with self._send_lock:
-            if self._ws is not None:
+            if self._ws is None:
+                if queue_on_disconnect:
+                    self._enqueue_pending(msg_json)
+                return False
+            try:
                 await self._ws.send(msg_json)
+                return True
+            except Exception as exc:
+                logger.warning("WS send failed (%s); buffering message for reconnect", exc)
+                if queue_on_disconnect:
+                    self._enqueue_pending(msg_json)
+                return False
+
+    async def _flush_pending_messages(self) -> int:
+        """Flush buffered outbound frames in FIFO order after reconnecting."""
+        flushed = 0
+        async with self._send_lock:
+            while self._pending_messages and self._ws is not None:
+                msg_json = self._pending_messages[0]
+                try:
+                    await self._ws.send(msg_json)
+                except Exception as exc:
+                    logger.warning("Pending message flush interrupted (%s); %d remaining", exc, len(self._pending_messages))
+                    break
+                self._pending_messages.popleft()
+                flushed += 1
+        return flushed
+
+    def cleanup_stale_sockets(self) -> list[str]:
+        """Remove orphaned Reelduct Blender worker Unix sockets left behind after an abrupt daemon restart."""
+        if self._active_task is not None and not self._active_task.done():
+            return []
+        removed: list[str] = []
+        tmp_dir = Path("/tmp")
+        if tmp_dir.is_dir():
+            for pattern in ("rd_dh_*.sock", "rd_blender_*.sock"):
+                for sock_file in tmp_dir.glob(pattern):
+                    try:
+                        sock_file.unlink(missing_ok=True)
+                        removed.append(str(sock_file))
+                    except Exception:
+                        pass
+        return removed
+
+    async def shutdown(self) -> None:
+        """Gracefully cancel in-flight run and asset background tasks."""
+        for ev in self._cancel_events.values():
+            ev.set()
+        tasks: list[asyncio.Task[Any]] = []
+        if self._active_task is not None and not self._active_task.done():
+            self._active_task.cancel()
+            tasks.append(self._active_task)
+        for t in list(self._asset_tasks):
+            if not t.done():
+                t.cancel()
+                tasks.append(t)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _upload_artifacts(self, dispatch: RunDispatchMessage, res: Any) -> str:
         url = f"{self.config.server_url}/api/node/runs/{dispatch.run_id}/artifacts"
@@ -577,6 +652,9 @@ class ReelductAgentDaemon:
         project_id = dispatch.project_id
         self._busy_run_id = run_id
         cancel_event = asyncio.Event()
+        if run_id in self._pending_cancels:
+            self._pending_cancels.discard(run_id)
+            cancel_event.set()
         self._cancel_events[run_id] = cancel_event
 
         async def emit(
@@ -674,7 +752,7 @@ class ReelductAgentDaemon:
     async def _heartbeat_loop(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():
             try:
-                await asyncio.wait_for(stop_event.wait(), timeout=15.0)
+                await asyncio.wait_for(stop_event.wait(), timeout=self._heartbeat_interval_sec)
                 break
             except asyncio.TimeoutError:
                 pass
@@ -685,10 +763,109 @@ class ReelductAgentDaemon:
                     busy_run_id=self._busy_run_id,
                     capabilities=caps,
                 )
-                await self._send(hb.model_dump_json())
+                ok = await self._send(hb.model_dump_json(), queue_on_disconnect=False)
+                if not ok:
+                    break
             except Exception as exc:
                 logger.warning("Heartbeat send failed: %s", exc)
                 break
+
+    async def handle_server_message(self, raw: str, *, sync_assets: bool = True) -> None:
+        data = json.loads(raw)
+        mtype = data.get("type")
+        if mtype == "server.welcome":
+            self.memory.sync_from_server(data.get("evolution_rules") or [])
+            if sync_assets:
+                sync_t = asyncio.create_task(self.asset_runner.sync_catalog())
+                self._asset_tasks.add(sync_t)
+                sync_t.add_done_callback(self._asset_tasks.discard)
+        elif mtype == "evolution.sync":
+            cmd = EvolutionSyncCommand.model_validate(data)
+            self.memory.sync_from_server(cmd.rules)
+        elif mtype == "asset.job":
+            acmd = AssetJobDispatchCommand.model_validate(data)
+            at = asyncio.create_task(self.asset_runner.handle_job(acmd, self._send))
+            self._asset_tasks.add(at)
+            at.add_done_callback(self._asset_tasks.discard)
+        elif mtype == "asset.inspect_project":
+            icmd = AssetInspectProjectCommand.model_validate(data)
+            it = asyncio.create_task(self.asset_runner.handle_inspect_project(icmd, self._send))
+            self._asset_tasks.add(it)
+            it.add_done_callback(self._asset_tasks.discard)
+        elif mtype == "run.dispatch":
+            dispatch = RunDispatchMessage.model_validate(data)
+            if self._active_task is not None and not self._active_task.done():
+                if self._busy_run_id == dispatch.run_id:
+                    logger.info("Ignoring duplicate dispatch for already-running %s", dispatch.run_id)
+                else:
+                    logger.warning(
+                        "Rejecting concurrent dispatch %s while %s is active",
+                        dispatch.run_id,
+                        self._busy_run_id,
+                    )
+                    fail = RunFailedMessage(
+                        run_id=dispatch.run_id,
+                        project_id=dispatch.project_id,
+                        cli_backend=dispatch.options.cli_backend or "codex",
+                        model_used=dispatch.options.model or "",
+                        error=f"算力节点当前正在执行任务 {self._busy_run_id}，请稍后重试。",
+                    )
+                    await self._send(fail.model_dump_json())
+                return
+            self._busy_run_id = dispatch.run_id
+            self._active_task = asyncio.create_task(self._execute_dispatch(dispatch))
+        elif mtype == "run.cancel":
+            cancel_cmd = RunCancelCommand.model_validate(data)
+            ev = self._cancel_events.get(cancel_cmd.run_id)
+            if ev:
+                ev.set()
+            else:
+                self._pending_cancels.add(cancel_cmd.run_id)
+
+    def _hello_busy_run_id(self) -> str | None:
+        """Report active run_id or a run_id whose terminal completion frame is queued for flush on reconnect."""
+        if self._busy_run_id:
+            return self._busy_run_id
+        for raw in reversed(self._pending_messages):
+            try:
+                obj = json.loads(raw)
+            except Exception:
+                continue
+            if obj.get("type") in ("run.completed", "run.failed", "run.cancelled") and obj.get("run_id"):
+                return str(obj["run_id"])
+        return None
+
+    async def run_session(self, ws: Any, *, sync_assets: bool = True, enable_heartbeat: bool = True) -> None:
+        """Bind an open WebSocket session, register node, flush buffered messages, and process server commands."""
+        self._ws = ws
+        caps = await self.probe_capabilities()
+        hello = NodeHelloMessage(
+            node_id=self.config.node_id,
+            name=self.config.node_name,
+            capabilities=caps,
+            busy_run_id=self._hello_busy_run_id(),
+        )
+        await self._send(hello.model_dump_json(), queue_on_disconnect=False)
+        flushed = await self._flush_pending_messages()
+        if flushed:
+            logger.info("Reconnected compute node %s and flushed %d buffered message(s)", self.config.node_id, flushed)
+        else:
+            logger.info("Registered compute node %s (%s)", self.config.node_id, caps.chip)
+
+        stop_hb = asyncio.Event()
+        hb_task = asyncio.create_task(self._heartbeat_loop(stop_hb)) if enable_heartbeat else None
+        try:
+            async for raw in ws:
+                if not isinstance(raw, str):
+                    continue
+                await self.handle_server_message(raw, sync_assets=sync_assets)
+        finally:
+            stop_hb.set()
+            if hb_task is not None:
+                hb_task.cancel()
+            async with self._send_lock:
+                if self._ws is ws:
+                    self._ws = None
 
     async def run_once_connection(self) -> None:
         headers = {"Authorization": f"Bearer {self.config.node_token}"}
@@ -714,55 +891,7 @@ class ReelductAgentDaemon:
                 ws_kwargs["server_hostname"] = host
         try:
             async with websockets.connect(self.config.ws_url, **ws_kwargs) as ws:
-                self._ws = ws
-                caps = await self.probe_capabilities()
-                hello = NodeHelloMessage(
-                    node_id=self.config.node_id,
-                    name=self.config.node_name,
-                    capabilities=caps,
-                    busy_run_id=self._busy_run_id,
-                )
-                await self._send(hello.model_dump_json())
-                logger.info("Registered compute node %s (%s)", self.config.node_id, caps.chip)
-
-                stop_hb = asyncio.Event()
-                hb_task = asyncio.create_task(self._heartbeat_loop(stop_hb))
-                try:
-                    async for raw in ws:
-                        if not isinstance(raw, str):
-                            continue
-                        data = json.loads(raw)
-                        mtype = data.get("type")
-                        if mtype == "server.welcome":
-                            self.memory.sync_from_server(data.get("evolution_rules") or [])
-                            sync_t = asyncio.create_task(self.asset_runner.sync_catalog())
-                            self._asset_tasks.add(sync_t)
-                            sync_t.add_done_callback(self._asset_tasks.discard)
-                        elif mtype == "evolution.sync":
-                            cmd = EvolutionSyncCommand.model_validate(data)
-                            self.memory.sync_from_server(cmd.rules)
-                        elif mtype == "asset.job":
-                            acmd = AssetJobDispatchCommand.model_validate(data)
-                            at = asyncio.create_task(self.asset_runner.handle_job(acmd, self._send))
-                            self._asset_tasks.add(at)
-                            at.add_done_callback(self._asset_tasks.discard)
-                        elif mtype == "asset.inspect_project":
-                            icmd = AssetInspectProjectCommand.model_validate(data)
-                            it = asyncio.create_task(self.asset_runner.handle_inspect_project(icmd, self._send))
-                            self._asset_tasks.add(it)
-                            it.add_done_callback(self._asset_tasks.discard)
-                        elif mtype == "run.dispatch":
-                            dispatch = RunDispatchMessage.model_validate(data)
-                            self._active_task = asyncio.create_task(self._execute_dispatch(dispatch))
-                        elif mtype == "run.cancel":
-                            cancel_cmd = RunCancelCommand.model_validate(data)
-                            ev = self._cancel_events.get(cancel_cmd.run_id)
-                            if ev:
-                                ev.set()
-                finally:
-                    stop_hb.set()
-                    hb_task.cancel()
-                    self._ws = None
+                await self.run_session(ws)
         finally:
             if bound_sock is not None:
                 try:
@@ -771,12 +900,14 @@ class ReelductAgentDaemon:
                     pass
 
     async def run_forever(self) -> None:
+        self.cleanup_stale_sockets()
         backoff = 2.0
         while True:
             try:
                 await self.run_once_connection()
                 backoff = 2.0
             except asyncio.CancelledError:
+                await self.shutdown()
                 raise
             except Exception as exc:
                 logger.warning("WS connection lost (%s); reconnecting in %.1fs", exc, backoff)

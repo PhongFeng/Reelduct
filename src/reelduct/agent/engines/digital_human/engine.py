@@ -524,6 +524,12 @@ class DigitalHumanEngine(VideoEngine):
         # When regenerating from an approved/edited storyboard (in-place script edit -> regenerate),
         # always start from a clean scene (`load_blend=None`) so cached reusable avatar + new storyboard
         # render cleanly with zero stale textures, eye flickers, or duplicated avatars!
+        existing_checkpoint_frames = sorted((ws / "frames").glob("frame_*.png")) if (ws / "frames").is_dir() else []
+        can_resume_checkpoint = bool(
+            (dispatch.resume_checkpoint or opts.resume_checkpoint)
+            and (ws / "scene.blend").is_file()
+            and len(existing_checkpoint_frames) > 0
+        )
         is_iterate = bool(
             dispatch.is_followup
             and not dispatch.approved_storyboard
@@ -541,17 +547,18 @@ class DigitalHumanEngine(VideoEngine):
         await emit(
             "preparing",
             "avatar",
-            "启动 Blender 5.3 数字人制片工作节点",
-            f"{width}×{height} @ {fps}fps · {opts.dh_render_engine} Metal · 角色={avatar_id} ({'复用' if avatar_exists else '首次构建'})",
+            "启动 Blender 5.3 数字人制片工作节点" + ("（断点恢复）" if can_resume_checkpoint else ""),
+            f"{width}×{height} @ {fps}fps · {opts.dh_render_engine} Metal · 角色={avatar_id} ({'复用' if avatar_exists else '首次构建'})"
+            + (f" · 检测到 {len(existing_checkpoint_frames)} 帧断点缓存" if can_resume_checkpoint else ""),
             0.09,
-            {"avatar_id": avatar_id, "avatar_reused": avatar_exists},
+            {"avatar_id": avatar_id, "avatar_reused": avatar_exists, "resume_checkpoint": can_resume_checkpoint},
         )
 
         worker_proc = await self._start_blender_worker(
             workspace=ws,
             socket_path=socket_path,
             env=env,
-            load_blend=(ws / "scene.blend") if is_iterate else None,
+            load_blend=(ws / "scene.blend") if (is_iterate or can_resume_checkpoint) else None,
         )
 
         stop_tail = asyncio.Event()
@@ -651,17 +658,31 @@ class DigitalHumanEngine(VideoEngine):
 
             # Deterministic safety fallback if Director exited before calling `dh_render_and_compose`
             if not out_video.is_file() or out_video.stat().st_size < 10_000:
+                diag_detail = (cli_res.stderr_tail or cli_res.last_message or "未产出成片，转入确定性补全渲染").strip()[:360]
+                if cli_res.returncode != 0 or diag_detail:
+                    await emit(
+                        "codex",
+                        "warning",
+                        f"导演 CLI ({cli_backend}) 退出 (code={cli_res.returncode})",
+                        diag_detail,
+                        0.80,
+                        {"cli_backend": cli_backend, "returncode": cli_res.returncode},
+                    )
                 await emit(
                     "rendering",
                     "render",
-                    "执行确定性数字人兜底渲染与封装",
-                    "自动补齐未完成的对齐/烘焙/Metal 渲染与 FFmpeg 音画封装...",
+                    "执行确定性数字人兜底渲染与封装" + ("（断点续渲）" if can_resume_checkpoint else ""),
+                    (
+                        f"沿用已有 {len(existing_checkpoint_frames)} 帧断点缓存继续渲染剩余帧并完成 FFmpeg 封装..."
+                        if can_resume_checkpoint
+                        else "自动补齐未完成的对齐/烘焙/Metal 渲染与 FFmpeg 音画封装..."
+                    ),
                     0.82,
                     None,
                 )
                 rpc = BlenderRpcClient(socket_path)
                 scene_info = await rpc.call("inspect_scene", timeout=30.0)
-                if not (scene_info.get("armatures") or []):
+                if not can_resume_checkpoint and not (scene_info.get("armatures") or []):
                     av = store.get_avatar(avatar_id) or store.get_avatar("vroid_sakura")
                     if av:
                         await rpc.call("dh_load_avatar", {"blend_path": av["blend_path"]})
@@ -684,34 +705,37 @@ class DigitalHumanEngine(VideoEngine):
                     if not beats and dance_bgm_local and Path(dance_bgm_local).is_file():
                         binfo = await asyncio.to_thread(detect_audio_beats, Path(dance_bgm_local), duration_sec=opts.dance_max_duration_sec)
                         beats = list(binfo.get("beats_sec") or [])
-                    d_ret = await rpc.call(
-                        "dh_apply_dance_motion",
-                        {
-                            "motion_path": resolved_motion["primary_path"],
-                            "fps": fps,
-                            "max_duration_sec": opts.dance_max_duration_sec,
-                            "enable_physics": opts.dance_enable_physics,
-                            "beats_sec": beats,
-                        },
-                        timeout=240.0,
-                    )
-                    await rpc.call(
-                        "dh_setup_dance_stage",
-                        {
-                            "stage_template": opts.dance_stage_template,
-                            "camera_mode": opts.dance_camera_mode,
-                            "hdri_dir": str(self.config.hdri_cache_dir),
-                            "render_engine": opts.dh_render_engine,
-                            "width": width,
-                            "height": height,
-                            "fps": fps,
-                            "samples": render_samples,
-                            "aspect_ratio": opts.aspect_ratio,
-                            "beats_sec": beats,
-                        },
-                        timeout=90.0,
-                    )
-                    f_end = int(d_ret.get("frame_end") or fps * 8)
+                    if can_resume_checkpoint and (scene_info.get("armatures") or []):
+                        f_end = int(scene_info.get("frame_end") or round(fps * float(opts.dance_max_duration_sec or 15.0)))
+                    else:
+                        d_ret = await rpc.call(
+                            "dh_apply_dance_motion",
+                            {
+                                "motion_path": resolved_motion["primary_path"],
+                                "fps": fps,
+                                "max_duration_sec": opts.dance_max_duration_sec,
+                                "enable_physics": opts.dance_enable_physics,
+                                "beats_sec": beats,
+                            },
+                            timeout=240.0,
+                        )
+                        await rpc.call(
+                            "dh_setup_dance_stage",
+                            {
+                                "stage_template": opts.dance_stage_template,
+                                "camera_mode": opts.dance_camera_mode,
+                                "hdri_dir": str(self.config.hdri_cache_dir),
+                                "render_engine": opts.dh_render_engine,
+                                "width": width,
+                                "height": height,
+                                "fps": fps,
+                                "samples": render_samples,
+                                "aspect_ratio": opts.aspect_ratio,
+                                "beats_sec": beats,
+                            },
+                            timeout=90.0,
+                        )
+                        f_end = int(d_ret.get("frame_end") or fps * 8)
                     await rpc.call(
                         "render_animation",
                         {
@@ -720,7 +744,8 @@ class DigitalHumanEngine(VideoEngine):
                             "width": width,
                             "height": height,
                             "samples": render_samples,
-                            "clean_frames": True,
+                            "clean_frames": not can_resume_checkpoint,
+                            "resume_existing_frames": can_resume_checkpoint,
                         },
                         timeout=2400.0,
                     )
@@ -773,7 +798,8 @@ class DigitalHumanEngine(VideoEngine):
                             "width": width,
                             "height": height,
                             "samples": render_samples,
-                            "clean_frames": True,
+                            "clean_frames": not can_resume_checkpoint,
+                            "resume_existing_frames": can_resume_checkpoint,
                         },
                         timeout=2400.0,
                     )

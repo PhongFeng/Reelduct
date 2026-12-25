@@ -16,6 +16,7 @@ import {
   PackagePlus,
   Play,
   Plus,
+  RotateCcw,
   Save,
   Search,
   Send,
@@ -1141,45 +1142,28 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
     }
   };
 
-  const handleRetryWithAgent = async (nextBackend: string) => {
+  const handleResumeRun = async (overrideBackend?: string) => {
     if (!detail || !latestRun || isRunActive || submitting || approving) return;
     setError("");
-    await handleSwitchAgent(nextBackend, "");
-    const nextOptions: RunOptionsPayload = {
-      ...buildOptions(),
-      cli_backend: nextBackend,
-      model: "",
-    };
-    const isRenderRetry = latestRun.mode === "render" && Boolean(draftDoc || detail.latest_storyboard);
-    if (isRenderRetry) {
-      setApproving(true);
-      try {
-        await api.approveScript(detail.project.id, {
-          storyboard: draftDoc || detail.latest_storyboard || undefined,
-          options: nextOptions,
-        });
-        await loadDetail(detail.project.id, { force: true });
-        await onRefreshProjects();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "切换 Agent 重试渲染失败");
-      } finally {
-        setApproving(false);
-      }
-    } else {
-      setSubmitting(true);
-      try {
-        await api.sendFollowup(detail.project.id, {
-          prompt: latestRun.prompt || detail.project.title,
-          mode: latestRun.mode || "script",
-          options: nextOptions,
-        });
-        await loadDetail(detail.project.id, { force: true });
-        await onRefreshProjects();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "切换 Agent 重试失败");
-      } finally {
-        setSubmitting(false);
-      }
+    const targetBackend = overrideBackend || cliBackend;
+    const targetModel = overrideBackend && overrideBackend !== cliBackend ? "" : model;
+    if (overrideBackend && overrideBackend !== cliBackend) {
+      await handleSwitchAgent(overrideBackend, "");
+    }
+    setApproving(true);
+    try {
+      await api.resumeRun(detail.project.id, latestRun.id, {
+        cli_backend: isNative ? undefined : targetBackend,
+        model: isNative ? undefined : targetModel,
+        reasoning_effort: isNative ? undefined : reasoningEffort,
+        resume_checkpoint: true,
+      });
+      await loadDetail(detail.project.id, { force: true });
+      await onRefreshProjects();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "恢复任务失败");
+    } finally {
+      setApproving(false);
     }
   };
 
@@ -1236,9 +1220,19 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
     setError("");
     setSavingScript(true);
     try {
-      await api.saveScript(detail.project.id, draftDoc);
+      const saved = await api.saveScript(detail.project.id, draftDoc);
+      const nextSb = saved.latest_storyboard || draftDoc;
+      setDraftDoc(JSON.parse(JSON.stringify(nextSb)));
+      setDetail((prev) => {
+        if (!prev || prev.project.id !== detail.project.id) return prev;
+        const updated = { ...prev, project: saved.project || prev.project, latest_storyboard: nextSb };
+        detailCacheRef.current.set(detail.project.id, {
+          detail: updated,
+          updatedAt: (saved.project || prev.project).updated_at,
+        });
+        return updated;
+      });
       setEditingScript(false);
-      await loadDetail(detail.project.id, { force: true });
       await onRefreshProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存脚本失败");
@@ -1926,18 +1920,27 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                 {latestRun && (
                   <LiveEventStream run={latestRun} events={liveEvents} onCancel={handleCancelRun} />
                 )}
-                {!isNative && latestRun && latestRun.status === "failed" && !isRunActive && (() => {
-                  const alternatives = activeCliPool.filter(
-                    (b) => b.id !== latestRun.cli_backend && b.available && b.authenticated && (!isProgrammatic || b.id === "codex" || b.id === "antigravity")
-                  );
-                  const fallbackAlts =
-                    alternatives.length > 0
+                {latestRun && (latestRun.status === "failed" || latestRun.status === "cancelled") && !isRunActive && (() => {
+                  const errText = String(latestRun.error || "");
+                  const isDisconnectErr =
+                    errText.includes("断开") || errText.includes("断线") || errText.includes("重启");
+                  const alternatives = !isNative
+                    ? activeCliPool.filter(
+                        (b) =>
+                          b.id !== cliBackend &&
+                          b.available &&
+                          b.authenticated &&
+                          (!isProgrammatic || b.id === "codex" || b.id === "antigravity")
+                      )
+                    : [];
+                  const fallbackAlts = !isNative
+                    ? alternatives.length > 0
                       ? alternatives
                       : [
                           { id: "antigravity", label: "Antigravity CLI (agy)" },
                           { id: "codex", label: "Codex CLI" },
-                        ].filter((b) => b.id !== latestRun.cli_backend);
-                  if (fallbackAlts.length === 0) return null;
+                        ].filter((b) => b.id !== cliBackend)
+                    : [];
                   return (
                     <div
                       style={{
@@ -1955,19 +1958,40 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                       }}
                     >
                       <span style={{ color: "var(--text)", fontWeight: 500 }}>
-                        当前 Agent（{formatBackendBadge(latestRun.cli_backend)}）执行失败，可一键切换其他可用 Agent 接续重试：
+                        {isDisconnectErr
+                          ? "算力节点断线或重启导致任务中断，可一键尝试从断点恢复继续执行："
+                          : latestRun.status === "cancelled"
+                          ? "任务已中止，可一键恢复重新执行："
+                          : `当前任务（${formatBackendBadge(latestRun.cli_backend)}）执行失败，可一键恢复重试或切换其他 Agent：`}
                       </span>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ padding: "5px 11px", fontSize: 12 }}
+                          disabled={!hasOnlineNode || submitting || approving || switchingAgent}
+                          title={!hasOnlineNode ? "等待算力节点恢复在线后可一键恢复" : "保留已有场景与渲染帧断点继续执行"}
+                          onClick={() => void handleResumeRun()}
+                        >
+                          <RotateCcw size={13} />
+                          {!hasOnlineNode
+                            ? "等待算力节点上线..."
+                            : approving
+                            ? "恢复派发中..."
+                            : isNative
+                            ? "尝试恢复任务"
+                            : `尝试恢复任务（${formatBackendBadge(cliBackend)}）`}
+                        </button>
                         {fallbackAlts.map((alt) => (
                           <button
                             key={alt.id}
                             type="button"
-                            className="btn btn-primary"
-                            style={{ padding: "4px 10px", fontSize: 11.5 }}
-                            disabled={submitting || approving || switchingAgent}
-                            onClick={() => void handleRetryWithAgent(alt.id)}
+                            className="btn"
+                            style={{ padding: "5px 10px", fontSize: 11.5 }}
+                            disabled={!hasOnlineNode || submitting || approving || switchingAgent}
+                            onClick={() => void handleResumeRun(alt.id)}
                           >
-                            改用 {alt.label} 重试
+                            改用 {alt.label} 恢复
                           </button>
                         ))}
                       </div>

@@ -311,6 +311,8 @@ class GenerationOptions(BaseModel):
     dance_bgm_filename: str = ""
     dance_bgm_url: str = ""
     dance_max_duration_sec: float = 15.0
+    # Recovery / checkpoint continuation flag
+    resume_checkpoint: bool = False
 
     @field_validator("avatar_type", mode="before")
     @classmethod

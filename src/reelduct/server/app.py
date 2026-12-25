@@ -34,6 +34,7 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
         # Reset stale node online flags from prior process instances on startup.
         db.mark_all_nodes_offline()
         yield
+        await hub.shutdown()
         db.mark_all_nodes_offline()
         db.close()
 
