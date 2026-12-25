@@ -436,9 +436,9 @@ class ReelductAgentDaemon:
         _, custom_cli_infos = load_custom_orchestrator_clis(self.config.agent_home, env)
         orchestrator_clis = [*cli_backends, *custom_cli_infos]
 
-        dl_registry = DownloaderRegistry(ghd_bin=self.config.ghd_bin, agent_home=self.config.agent_home)
+        dl_registry = DownloaderRegistry(agent_home=self.config.agent_home)
         downloader_plugins = await dl_registry.probe_all(env)
-        ghd_info = next((p for p in downloader_plugins if p.id == "ghost_downloader"), None)
+        ytdlp_info = next((p for p in downloader_plugins if p.id == "yt_dlp"), None)
         import importlib.util
 
         whisper_ok = importlib.util.find_spec("mlx_whisper") is not None
@@ -475,8 +475,8 @@ class ReelductAgentDaemon:
             blender_metal_ready=blender_metal,
             mcp_server_ready=mcp_ready,
             asset3d_provider_configured=bool(self.config.asset3d_api_key and self.config.asset3d_provider),
-            ghost_downloader_available=bool(ghd_info and ghd_info.available),
-            ghost_downloader_version=ghd_info.version if ghd_info else "",
+            yt_dlp_available=bool(ytdlp_info and ytdlp_info.available),
+            yt_dlp_version=ytdlp_info.version if ytdlp_info else "",
             whisper_available=whisper_ok,
             video_edit_mcp_ready=bool(mcp_ready and ffmpeg_ok),
             downloader_plugins=downloader_plugins,

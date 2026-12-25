@@ -98,20 +98,6 @@ def _discover_blender_skills_dir(agent_home: Path) -> Path:
     return Path(__file__).resolve().parents[3] / "templates" / "blender-orchestration" / "skills"
 
 
-def _discover_ghd_bin(agent_home: Path) -> str:
-    env_bin = os.environ.get("REELDUCT_GHD_BIN", "").strip()
-    if env_bin:
-        return env_bin
-    for cand in (
-        agent_home / "bin" / "ghd",
-        Path("/opt/homebrew/bin/ghd"),
-        Path("/usr/local/bin/ghd"),
-    ):
-        if cand.is_file():
-            return str(cand)
-    return shutil.which("ghd") or str(agent_home / "bin" / "ghd")
-
-
 def _discover_video_editing_skills_dir(agent_home: Path) -> Path:
     env_dir = os.environ.get("REELDUCT_VIDEO_EDITING_SKILLS_DIR", "").strip()
     if env_dir:
@@ -162,7 +148,6 @@ class AgentConfig:
     native_skill_plugin_dir: Path = Path("templates/native-multimodal/plugin")
     blender_bin: str = ""
     blender_skills_dir: Path = Path("templates/blender-orchestration/skills")
-    ghd_bin: str = ""
     video_editing_skills_dir: Path = Path("templates/video-editing/skills")
     digital_human_skills_dir: Path = Path("templates/digital-human/skills")
     video_api_key: str = ""
@@ -305,7 +290,6 @@ class AgentConfig:
             native_skill_plugin_dir=_discover_native_skill_plugin_dir(agent_home),
             blender_bin=str(ov.get("blender_bin") or _discover_blender_bin(agent_home)),
             blender_skills_dir=_discover_blender_skills_dir(agent_home),
-            ghd_bin=str(ov.get("ghd_bin") or _discover_ghd_bin(agent_home)),
             video_editing_skills_dir=_discover_video_editing_skills_dir(agent_home),
             digital_human_skills_dir=_discover_digital_human_skills_dir(agent_home),
             tts_url=str(ov.get("tts_url") or os.environ.get("REELDUCT_TTS_URL") or "http://127.0.0.1:8791").rstrip("/"),

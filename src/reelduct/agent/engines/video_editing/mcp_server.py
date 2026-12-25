@@ -1,5 +1,5 @@
 """Standard `stdio` MCP Server (`reelduct video-edit-mcp`) exposing Reelduct's local video editing,
-enhancement, transcription, Qwen3-TTS dubbing, Before/After visual QA, and pluggable Ghost-Downloader-3 tools.
+enhancement, transcription, Qwen3-TTS dubbing, Before/After visual QA, and yt-dlp / Direct HTTP download tools.
 """
 from __future__ import annotations
 
@@ -45,7 +45,6 @@ def create_video_edit_mcp_server(
     *,
     workspace: Path,
     tts_url: str = "",
-    ghd_bin: str = "",
     agent_home: Path | None = None,
 ) -> MCPServer:
     """Build and return the configured MCPServer instance for a Video Editing workspace."""
@@ -65,8 +64,7 @@ def create_video_edit_mcp_server(
 
     resolved_tts = (tts_url or os.environ.get("REELDUCT_TTS_URL") or "http://127.0.0.1:8791").rstrip("/")
     resolved_home = agent_home or Path(os.environ.get("REELDUCT_AGENT_HOME") or (Path.home() / "Reelduct")).expanduser()
-    resolved_ghd = ghd_bin or os.environ.get("REELDUCT_GHD_BIN") or str(resolved_home / "bin" / "ghd")
-    registry = DownloaderRegistry(ghd_bin=resolved_ghd, agent_home=resolved_home)
+    registry = DownloaderRegistry(agent_home=resolved_home)
 
     def _emit_event(stage: str, kind: str, title: str, detail: str, progress: float | None = None) -> None:
         rec = {
@@ -186,7 +184,7 @@ def create_video_edit_mcp_server(
         plugin_id: str = "auto",
         filename_hint: str = "",
     ) -> str:
-        """Download additional video/B-roll media from an HTTP/HTTPS URL using Reelduct's pluggable Ghost-Downloader-3 registry."""
+        """Download additional video/B-roll media from an HTTP/HTTPS URL via yt-dlp (multi-fragment) or Direct HTTP."""
         _emit_event("downloading", "download", "MCP 调用下载插件获取辅助素材", f"plugin={plugin_id} · {url[:80]}", None)
         res = await registry.download(
             url,

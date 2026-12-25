@@ -187,8 +187,8 @@ export interface NodeCapabilities {
   blender_metal_ready?: boolean;
   mcp_server_ready?: boolean;
   asset3d_provider_configured?: boolean;
-  ghost_downloader_available?: boolean;
-  ghost_downloader_version?: string;
+  yt_dlp_available?: boolean;
+  yt_dlp_version?: string;
   whisper_available?: boolean;
   video_edit_mcp_ready?: boolean;
   downloader_plugins?: DownloaderPluginInfo[];

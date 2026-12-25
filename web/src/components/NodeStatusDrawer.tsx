@@ -242,10 +242,10 @@ export const NodeStatusDrawer: React.FC<Props> = ({
                       </div>
                       <div>
                         视频下载与后期：
-                        {c.ghost_downloader_available
-                          ? `Ghost-Downloader-3 就绪 (${c.ghost_downloader_version || "ghd"})`
-                          : "Ghost-Downloader-3 未就绪"}
-                        {" · "}
+                        {c.yt_dlp_available
+                          ? `yt-dlp 就绪 (${c.yt_dlp_version || "ok"})`
+                          : "yt-dlp 未就绪"}
+                        {" · HTTP 直链就绪 · "}
                         {c.whisper_available ? "mlx-whisper 就绪" : "whisper 未安装"}
                         {" · "}
                         {c.video_edit_mcp_ready ? "Video Edit MCP 就绪" : "编辑 MCP 未就绪"}
@@ -406,7 +406,7 @@ export const NodeStatusDrawer: React.FC<Props> = ({
               }}
             >
               <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.5 }}>
-                仅当通过 Ghost-Downloader-3 / yt-dlp 下载需要登录态的高清视频（如 B 站大会员画质）时选填；仅在任务派发时以密文头注入，永不明文回显。
+                仅当通过 yt-dlp 下载需要登录态的高清视频（如 B 站大会员画质）时选填；仅在任务派发时以密文头注入，永不明文回显。
               </div>
               <label className="form-label" style={{ fontSize: 12 }}>
                 Cookie（留空则保留现有值）

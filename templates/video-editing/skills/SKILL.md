@@ -11,7 +11,7 @@ description: >
 ## 1. 铁律与工具边界
 - **严格通过 `reelduct_video_edit` MCP 工具链操作视频**：优先调用 MCP 原子工具，它们会自动管理 `work/step_XX_*.mp4` 中间链、编码规范（H.264 `yuv420p` / AAC 48kHz / `+faststart`）以及实时进度上报。
 - **不跳过视觉自检**：在调用 `finalize_and_qc` 之前，必须至少调用一次 `compare_before_after`，仔细审视对比图中的色彩、主体裁切位置、水印遮罩与字幕清晰度；若发现主体被裁偏、过曝或字幕遮挡，应立即回退前一步输入并修正。
-- **多源素材按需调用**：若用户指令要求插入外部 B-Roll 或拼接另一条链接的视频，可调用 `download_media_from_url`（底层走可插拔 Ghost-Downloader-3 插件）下载到工作区再拼接。
+- **多源素材按需调用**：若用户指令要求插入外部 B-Roll 或拼接另一条链接的视频，可调用 `download_media_from_url`（底层自动路由 `yt-dlp` 多线程分片或内置 HTTP 直链）下载到工作区再拼接。
 
 ## 2. 标准 6 步后期流水线
 1. **读取工作区状态**：调用 `get_edit_workspace_state` 获取 `storyboard.json`（已审批剪辑蓝图）、`source_analysis.json`（原片分辨率/帧率/响度/静音段/切镜点）与 `transcript.json`。

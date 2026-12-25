@@ -514,17 +514,23 @@ class AssetJobRunner:
                 )
                 video_path = dl_res.local_path
             elif source_url:
-                await emit_job("downloading", "通过下载插件拉取参考舞蹈视频", source_url[:100], 0.15)
-                reg = DownloaderRegistry()
+                await emit_job("downloading", "正在下载参考舞蹈视频", source_url[:100], 0.15)
+                reg = DownloaderRegistry(agent_home=self.config.agent_home)
+                dl_headers: dict[str, str] = {}
+                cookie_val = str(cmd.params.get("downloader_cookie") or "").strip()
+                ua_val = str(cmd.params.get("downloader_ua") or "").strip()
+                if cookie_val:
+                    dl_headers["Cookie"] = cookie_val
+                if ua_val:
+                    dl_headers["User-Agent"] = ua_val
                 dl_res = await reg.download(
                     url=source_url,
                     dest_dir=dl_dir,
                     plugin_id=plugin_id,
                     env=self.config.build_env(),
+                    headers=dl_headers or None,
                     emit=_noop_emit,
                     cancel_event=asyncio.Event(),
-                    cookie=str(cmd.params.get("downloader_cookie") or ""),
-                    user_agent=str(cmd.params.get("downloader_ua") or ""),
                 )
                 video_path = dl_res.local_path
             else:

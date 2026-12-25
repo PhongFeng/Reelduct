@@ -1,4 +1,4 @@
-"""Pluggable media downloader adapters (Ghost-Downloader-3, yt-dlp, Direct HTTP, Custom JSON plugins)
+"""Pluggable media downloader adapters (yt-dlp multi-fragment, Direct HTTP, Custom JSON plugins)
 plus authenticated source-upload pull from Reelduct control plane.
 """
 from __future__ import annotations
@@ -11,7 +11,6 @@ import re
 import shutil
 import socket
 import sys
-import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +24,7 @@ from reelduct.agent.engines.base import EmitFn
 from reelduct.core.models import DownloaderPluginInfo
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".flv", ".ts", ".mpeg", ".mpg"}
-TEMP_EXTENSIONS = {".part", ".ghd", ".tmp", ".crdownload", ".ytdl", ".aria2"}
+TEMP_EXTENSIONS = {".part", ".tmp", ".crdownload", ".ytdl", ".aria2"}
 SAFE_FILENAME_RE = re.compile(r"[^a-zA-Z0-9._\u4e00-\u9fff-]+")
 
 
@@ -99,6 +98,12 @@ def validate_download_url(url: str, *, allow_private: bool = False) -> str:
     return cleaned
 
 
+def _looks_like_direct_media_url(url: str) -> bool:
+    """Return True when the URL path points directly to a downloadable video container (not HLS/webpage)."""
+    path = unquote(urlparse(url).path or "").lower()
+    return any(path.endswith(ext) for ext in VIDEO_EXTENSIONS)
+
+
 def _sanitize_filename(name: str, default: str = "source.mp4") -> str:
     raw = unquote(name or "").strip().replace("\\", "/").split("/")[-1]
     cleaned = SAFE_FILENAME_RE.sub("_", raw).strip("._")
@@ -138,26 +143,6 @@ def _pick_downloaded_media_file(dest_dir: Path, preferred_name: str = "", before
     return pool[0]
 
 
-def _parse_json_stdout(raw: bytes) -> dict[str, Any]:
-    text = raw.decode("utf-8", errors="replace").strip()
-    if not text:
-        return {}
-    for line in reversed(text.splitlines()):
-        s = line.strip()
-        if s.startswith("{") and s.endswith("}"):
-            try:
-                obj = json.loads(s)
-                if isinstance(obj, dict):
-                    return obj
-            except json.JSONDecodeError:
-                continue
-    try:
-        obj = json.loads(text)
-        return obj if isinstance(obj, dict) else {}
-    except json.JSONDecodeError:
-        return {}
-
-
 class MediaDownloaderAdapter(ABC):
     """Pluggable media downloader interface used by Reelduct Agent & Video Edit MCP."""
 
@@ -191,235 +176,25 @@ class MediaDownloaderAdapter(ABC):
         raise NotImplementedError
 
 
-class GhostDownloaderAdapter(MediaDownloaderAdapter):
-    """Primary pluggable adapter wrapping Ghost-Downloader-3 (`ghd` JSON CLI + `--silence` service)."""
-
-    plugin_id = "ghost_downloader"
-    label = "Ghost-Downloader-3 (默认 · 多线程/全站)"
-    description = "开源多线程 AI 分块下载器，内置 Bilibili / yt-dlp / M3U8 / HTTP / GitHub 等 14 个扩展包"
-    supported_hint = "HTTP/HTTPS 直链、B站、YouTube、M3U8、GitHub 等"
-    priority = 10
-
-    def __init__(self, ghd_bin: str = "ghd") -> None:
-        self.ghd_bin = ghd_bin
-
-    def _resolve_bin(self, env: dict[str, str]) -> str | None:
-        if self.ghd_bin and Path(self.ghd_bin).is_file():
-            return self.ghd_bin
-        return shutil.which(self.ghd_bin or "ghd", path=env.get("PATH"))
-
-    async def probe_capability(self, env: dict[str, str]) -> DownloaderPluginInfo:
-        resolved = self._resolve_bin(env)
-        if not resolved:
-            return DownloaderPluginInfo(
-                id=self.plugin_id,
-                label=self.label,
-                available=False,
-                supported_hint=self.supported_hint,
-                hint="Mac mini 未检测到 ghd (Ghost-Downloader-3 CLI)",
-            )
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                resolved,
-                "--version",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                env=env,
-            )
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=6)
-            ver = out.decode("utf-8", errors="replace").strip().splitlines()[0][:64] if out else ""
-            ok = proc.returncode == 0
-            return DownloaderPluginInfo(
-                id=self.plugin_id,
-                label=self.label,
-                available=ok,
-                version=ver,
-                supported_hint=self.supported_hint,
-                hint="" if ok else f"ghd 探测异常 (exit={proc.returncode})",
-            )
-        except Exception as exc:
-            return DownloaderPluginInfo(
-                id=self.plugin_id,
-                label=self.label,
-                available=False,
-                supported_hint=self.supported_hint,
-                hint=f"ghd 不可用: {exc}",
-            )
-
-    async def _run_ghd(self, resolved: str, args: list[str], env: dict[str, str], timeout: float = 30.0) -> tuple[int, dict[str, Any], str]:
-        proc = await asyncio.create_subprocess_exec(
-            resolved,
-            *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-        parsed = _parse_json_stdout(stdout)
-        err_text = stderr.decode("utf-8", errors="replace").strip()
-        if not err_text and isinstance(parsed.get("error"), dict):
-            err_text = str(parsed["error"].get("message") or parsed["error"])
-        elif not err_text and parsed.get("error"):
-            err_text = str(parsed["error"])
-        return proc.returncode or 0, parsed, err_text
-
-    async def download(
-        self,
-        url: str,
-        dest_dir: Path,
-        *,
-        env: dict[str, str],
-        headers: dict[str, str] | None = None,
-        filename_hint: str = "",
-        emit: EmitFn | None = None,
-        cancel_event: asyncio.Event | None = None,
-        timeout_sec: int = 600,
-    ) -> DownloadResult:
-        resolved = self._resolve_bin(env)
-        if not resolved:
-            raise RuntimeError("Ghost-Downloader-3 (`ghd`) 未安装或不可执行")
-
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        before_files = {p.resolve() for p in dest_dir.rglob("*") if p.is_file()}
-        header_flags: list[str] = []
-        for k, v in (headers or {}).items():
-            if k.strip() and v.strip():
-                header_flags.extend(["-H", f"{k.strip()}: {v.strip()}"])
-
-        probed_name = ""
-        probed_size = 0
-        try:
-            rc_p, probe_data, _ = await self._run_ghd(resolved, ["probe", url, *header_flags], env, timeout=25.0)
-            if rc_p == 0 and isinstance(probe_data.get("result"), dict):
-                probed_name = str(probe_data["result"].get("name") or "").strip()
-                probed_size = int(probe_data["result"].get("fileSize") or 0)
-        except Exception:
-            pass
-
-        if emit:
-            size_hint = f" · 约 {probed_size / (1024 * 1024):.1f} MB" if probed_size > 0 else ""
-            await emit(
-                "downloading",
-                "download",
-                "Ghost-Downloader-3 开始下载视频",
-                f"{probed_name or url[:80]}{size_hint}",
-                0.08,
-                {"plugin": self.plugin_id},
-            )
-
-        add_args = ["add", url, "-o", str(dest_dir), "--conflict", "overwrite", *header_flags]
-        if filename_hint.strip():
-            add_args.extend(["--name", _sanitize_filename(filename_hint)])
-
-        rc_add, add_data, add_err = await self._run_ghd(resolved, add_args, env, timeout=45.0)
-        if rc_add != 0:
-            raise RuntimeError(f"Ghost-Downloader-3 添加下载任务失败: {add_err or add_data}")
-
-        raw_res = add_data.get("result")
-        task_obj: dict[str, Any] = {}
-        if isinstance(raw_res, list) and raw_res and isinstance(raw_res[0], dict):
-            task_obj = raw_res[0]
-        elif isinstance(raw_res, dict):
-            task_obj = raw_res
-        task_id = str(task_obj.get("taskId") or task_obj.get("id") or "").strip()
-        task_name = str(task_obj.get("name") or probed_name or "").strip()
-        if not task_id:
-            raise RuntimeError(f"Ghost-Downloader-3 未返回有效 taskId: {add_data}")
-
-        deadline = time.monotonic() + float(timeout_sec)
-        last_pct_emitted = -10
-        final_task: dict[str, Any] = task_obj
-        try:
-            while time.monotonic() < deadline:
-                if cancel_event and cancel_event.is_set():
-                    raise asyncio.CancelledError("视频下载已取消")
-
-                rc_t, t_data, t_err = await self._run_ghd(resolved, ["task", task_id], env, timeout=20.0)
-                if rc_t != 0:
-                    raise RuntimeError(f"Ghost-Downloader-3 查询任务状态失败: {t_err or t_data}")
-
-                t_info = t_data.get("result") if isinstance(t_data.get("result"), dict) else {}
-                final_task = t_info or final_task
-                status = str(t_info.get("status") or "").lower()
-                progress_pct = float(t_info.get("progress") or 0.0)
-                task_name = str(t_info.get("name") or task_name or "")
-                file_size = int(t_info.get("fileSize") or probed_size or 0)
-
-                if emit and int(progress_pct) - last_pct_emitted >= 10 and status not in ("completed", "finished", "done"):
-                    last_pct_emitted = int(progress_pct)
-                    frac = 0.08 + 0.16 * max(0.0, min(1.0, progress_pct / 100.0))
-                    size_txt = f" ({file_size / (1024 * 1024):.1f} MB)" if file_size > 0 else ""
-                    await emit(
-                        "downloading",
-                        "download",
-                        f"Ghost-Downloader-3 下载中 {int(round(progress_pct))}%",
-                        f"{task_name or url[:70]}{size_txt}",
-                        round(frac, 3),
-                        {"plugin": self.plugin_id, "task_id": task_id},
-                    )
-
-                if status in ("completed", "finished", "done", "success"):
-                    break
-                if status in ("failed", "error", "cancelled", "canceled"):
-                    err_msg = str(t_info.get("error") or f"任务状态异常: {status}")
-                    raise RuntimeError(f"Ghost-Downloader-3 下载失败: {err_msg}")
-
-                await asyncio.sleep(1.0)
-            else:
-                raise TimeoutError(f"Ghost-Downloader-3 下载超时 ({timeout_sec}s)")
-        finally:
-            try:
-                await self._run_ghd(resolved, ["remove", task_id], env, timeout=10.0)
-            except Exception:
-                pass
-
-        # Locate the actual downloaded file on disk
-        preferred = ""
-        files_list = final_task.get("files") if isinstance(final_task.get("files"), list) else []
-        if files_list:
-            first_f = files_list[0]
-            if isinstance(first_f, str):
-                preferred = Path(first_f).name
-            elif isinstance(first_f, dict) and first_f.get("path"):
-                preferred = Path(str(first_f["path"])).name
-        if not preferred and task_name:
-            preferred = task_name
-
-        local_file = _pick_downloaded_media_file(dest_dir, preferred_name=preferred, before_files=before_files)
-        if not local_file or not local_file.is_file():
-            raise RuntimeError(f"Ghost-Downloader-3 报告完成，但在 {dest_dir} 中未找到有效媒体文件")
-
-        size_bytes = local_file.stat().st_size
-        if emit:
-            await emit(
-                "downloading",
-                "download",
-                "Ghost-Downloader-3 下载完成",
-                f"{local_file.name} · {size_bytes / (1024 * 1024):.2f} MB",
-                0.24,
-                {"plugin": self.plugin_id, "size_bytes": size_bytes},
-            )
-        return DownloadResult(
-            local_path=local_file,
-            plugin_id=self.plugin_id,
-            source_url=url,
-            filename=local_file.name,
-            file_size_bytes=size_bytes,
-            title=local_file.stem,
-            extra={"task_id": task_id},
-        )
-
-
 class YtDlpDownloaderAdapter(MediaDownloaderAdapter):
-    """Built-in yt-dlp fallback/optional plugin for complex video platforms."""
+    """Primary video-platform downloader powered by yt-dlp with multi-threaded fragment downloads."""
 
     plugin_id = "yt_dlp"
-    label = "yt-dlp (视频站点兼容)"
-    description = "覆盖 YouTube / B站 / X / Vimeo / HLS 等 1000+ 站点，自动合并最佳 MP4 音画流"
-    supported_hint = "YouTube / Bilibili / Vimeo / HLS 等视频页面"
-    priority = 20
+    label = "yt-dlp（全站视频 · 多线程分片）"
+    description = "内置于 Agent 环境，支持 YouTube / B站 / 抖音 / X / Vimeo / M3U8 等 1800+ 站点，8 线程分片并自动混流为 MP4"
+    supported_hint = "B站 / YouTube / 抖音 / X / Vimeo / M3U8 等视频站点"
+    priority = 10
+
+    def __init__(self, yt_dlp_bin: str = "", concurrent_fragments: int = 8) -> None:
+        self.yt_dlp_bin = yt_dlp_bin
+        self.concurrent_fragments = max(1, min(16, int(concurrent_fragments or 8)))
 
     def _resolve_cmd(self, env: dict[str, str]) -> list[str] | None:
+        if self.yt_dlp_bin and Path(self.yt_dlp_bin).is_file():
+            return [self.yt_dlp_bin]
+        env_override = (env.get("REELDUCT_YTDLP_BIN") or "").strip()
+        if env_override and Path(env_override).is_file():
+            return [env_override]
         found = shutil.which("yt-dlp", path=env.get("PATH"))
         if found:
             return [found]
@@ -493,6 +268,12 @@ class YtDlpDownloaderAdapter(MediaDownloaderAdapter):
             *cmd_base,
             "--no-playlist",
             "--newline",
+            "--concurrent-fragments",
+            str(self.concurrent_fragments),
+            "--retries",
+            "3",
+            "--fragment-retries",
+            "3",
             "-f",
             "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
             "--merge-output-format",
@@ -506,7 +287,14 @@ class YtDlpDownloaderAdapter(MediaDownloaderAdapter):
         cmd.append(url)
 
         if emit:
-            await emit("downloading", "download", "yt-dlp 开始解析并下载视频", url[:90], 0.08, {"plugin": self.plugin_id})
+            await emit(
+                "downloading",
+                "download",
+                f"yt-dlp ({self.concurrent_fragments} 线程分片) 开始下载视频",
+                url[:90],
+                0.08,
+                {"plugin": self.plugin_id},
+            )
 
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -537,7 +325,14 @@ class YtDlpDownloaderAdapter(MediaDownloaderAdapter):
                     if int(pct) - last_pct >= 12:
                         last_pct = int(pct)
                         frac = 0.08 + 0.16 * max(0.0, min(1.0, pct / 100.0))
-                        await emit("downloading", "download", f"yt-dlp 下载中 {int(round(pct))}%", line[:120], round(frac, 3), {"plugin": self.plugin_id})
+                        await emit(
+                            "downloading",
+                            "download",
+                            f"yt-dlp 下载中 {int(round(pct))}%",
+                            line[:120],
+                            round(frac, 3),
+                            {"plugin": self.plugin_id},
+                        )
 
         async def _watch_cancel() -> None:
             if not cancel_event:
@@ -568,7 +363,14 @@ class YtDlpDownloaderAdapter(MediaDownloaderAdapter):
             raise RuntimeError("yt-dlp 执行完成但未找到下载的视频文件")
         size_bytes = local_file.stat().st_size
         if emit:
-            await emit("downloading", "download", "yt-dlp 下载完成", f"{local_file.name} · {size_bytes / (1024 * 1024):.2f} MB", 0.24, {"plugin": self.plugin_id})
+            await emit(
+                "downloading",
+                "download",
+                "yt-dlp 下载完成",
+                f"{local_file.name} · {size_bytes / (1024 * 1024):.2f} MB",
+                0.24,
+                {"plugin": self.plugin_id, "size_bytes": size_bytes},
+            )
         return DownloadResult(
             local_path=local_file,
             plugin_id=self.plugin_id,
@@ -584,9 +386,9 @@ class DirectHttpDownloaderAdapter(MediaDownloaderAdapter):
 
     plugin_id = "direct_http"
     label = "HTTP 直链流式下载"
-    description = "轻量零外部依赖，适合直链 MP4 / MOV / OSS / S3 签名链接"
+    description = "轻量零外部依赖，适合直链 MP4 / MOV / WebM / OSS / S3 签名链接"
     supported_hint = "直链 .mp4 / .mov / .webm / 对象存储签名 URL"
-    priority = 30
+    priority = 20
 
     async def probe_capability(self, env: dict[str, str]) -> DownloaderPluginInfo:
         return DownloaderPluginInfo(
@@ -619,7 +421,7 @@ class DirectHttpDownloaderAdapter(MediaDownloaderAdapter):
         if emit:
             await emit("downloading", "download", "HTTP 直链开始流式下载", f"{safe_name}", 0.08, {"plugin": self.plugin_id})
 
-        req_headers = {"User-Agent": "Reelduct/1.4 (+https://reelduct.agentrib.com)"}
+        req_headers = {"User-Agent": "Reelduct/1.5 (+https://reelduct.agentrib.com)"}
         for k, v in (headers or {}).items():
             if k.strip() and v.strip():
                 req_headers[k.strip()] = v.strip()
@@ -633,7 +435,7 @@ class DirectHttpDownloaderAdapter(MediaDownloaderAdapter):
                     resp.raise_for_status()
                     ctype = (resp.headers.get("content-type") or "").lower()
                     if "text/html" in ctype:
-                        raise RuntimeError("该链接返回的是 HTML 网页而非直接视频流，请使用 Ghost-Downloader-3 或 yt-dlp 插件")
+                        raise RuntimeError("该链接返回的是 HTML 网页而非直接视频流，请改用「自动」或「yt-dlp」下载模式")
                     cd = resp.headers.get("content-disposition") or ""
                     m_cd = re.search(r'filename="?([^";]+)"?', cd)
                     if m_cd and not filename_hint.strip():
@@ -799,7 +601,7 @@ def load_custom_downloaders(agent_home: Path) -> list[CustomDownloaderAdapter]:
     if not isinstance(entries, list):
         return []
     adapters: list[CustomDownloaderAdapter] = []
-    reserved = {"auto", "ghost_downloader", "yt_dlp", "direct_http"}
+    reserved = {"auto", "yt_dlp", "direct_http"}
     for item in entries:
         if not isinstance(item, dict):
             continue
@@ -812,18 +614,17 @@ def load_custom_downloaders(agent_home: Path) -> list[CustomDownloaderAdapter]:
 
 
 class DownloaderRegistry:
-    """Pluggable registry managing Ghost-Downloader-3, yt-dlp, Direct HTTP, and custom CLI downloaders."""
+    """Streamlined downloader registry: yt-dlp (multi-fragment), Direct HTTP, and optional custom CLI plugins."""
 
     def __init__(
         self,
         *,
-        ghd_bin: str = "ghd",
+        yt_dlp_bin: str = "",
         agent_home: Path | None = None,
         extra_adapters: list[MediaDownloaderAdapter] | None = None,
     ) -> None:
         self._adapters: dict[str, MediaDownloaderAdapter] = {}
-        self.register(GhostDownloaderAdapter(ghd_bin=ghd_bin))
-        self.register(YtDlpDownloaderAdapter())
+        self.register(YtDlpDownloaderAdapter(yt_dlp_bin=yt_dlp_bin))
         self.register(DirectHttpDownloaderAdapter())
         if agent_home:
             for custom in load_custom_downloaders(agent_home):
@@ -865,6 +666,9 @@ class DownloaderRegistry:
     ) -> DownloadResult:
         safe_url = validate_download_url(url, allow_private=allow_private)
         req = (plugin_id or "auto").strip() or "auto"
+        # Graceful backward compatibility for legacy projects saved with ghost_downloader
+        if req == "ghost_downloader":
+            req = "auto"
 
         if req != "auto":
             adapter = self.get(req)
@@ -884,9 +688,16 @@ class DownloaderRegistry:
                 timeout_sec=timeout_sec,
             )
 
-        # Auto mode: prioritize Ghost-Downloader-3 -> yt-dlp -> Direct HTTP -> custom
+        # Smart auto routing: direct media links try DirectHttp first; video pages/M3U8 try yt-dlp first
+        candidates = self.ordered_adapters()
+        if _looks_like_direct_media_url(safe_url):
+            candidates = sorted(
+                candidates,
+                key=lambda a: (0 if a.plugin_id == "direct_http" else 1, a.priority, a.plugin_id),
+            )
+
         errors: list[str] = []
-        for adapter in self.ordered_adapters():
+        for adapter in candidates:
             if not adapter.can_handle(safe_url):
                 continue
             cap = await adapter.probe_capability(env)
@@ -911,12 +722,12 @@ class DownloaderRegistry:
                     await emit(
                         "downloading",
                         "download",
-                        f"{adapter.label} 尝试失败，切换备选下载插件",
+                        f"{adapter.label} 尝试失败，切换备选下载方式",
                         str(exc)[:260],
                         0.12,
                         {"plugin": adapter.plugin_id},
                     )
-        raise RuntimeError(f"所有可用下载器插件均未能获取视频: {'; '.join(errors) or '无可用下载器'}")
+        raise RuntimeError(f"所有可用下载方式均未能获取视频: {'; '.join(errors) or '无可用下载器'}")
 
 
 async def pull_uploaded_video(

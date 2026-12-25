@@ -1023,7 +1023,7 @@ export const AssetLibraryView: React.FC<Props> = React.memo(({
                       onClick={() => setEmSourceMode("url")}
                     >
                       <Link2 size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
-                      粘贴视频链接 (Ghost-Downloader-3)
+                      粘贴视频链接 (yt-dlp / 直链)
                     </button>
                     <button
                       type="button"

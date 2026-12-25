@@ -80,8 +80,8 @@ PARADIGMS: list[ParadigmSpec] = [
         limitations="受限于原素材基础画质，极端遮挡与大幅重绘需外挂 V2V 模型",
         best_for="高光精剪、电影调色降噪防抖、横转竖二创、自动字幕与多语种配音",
         status="active",
-        stack=["Ghost-Downloader-3", "Codex CLI (6.3-Astra)", "Video Edit MCP", "FFmpeg VideoToolbox", "MLX-Whisper", "Qwen3-TTS"],
-        summary="粘贴视频链接（可插拔 Ghost-Downloader-3 高速下载）或上传本地视频，本地视听分析后由 Codex CLI（gpt-6.3-astra）制定可审批剪辑增强蓝图，自动完成精准剪辑、调色防抖降噪、横转竖构图、去水印、字幕与配音二创，并经 Before/After 视觉自检交付。",
+        stack=["yt-dlp", "HTTP 直链", "Codex CLI (6.3-Astra)", "Video Edit MCP", "FFmpeg VideoToolbox", "MLX-Whisper", "Qwen3-TTS"],
+        summary="粘贴视频链接（yt-dlp 多线程分片或内置 HTTP 直链下载）或上传本地视频，本地视听分析后由 Codex CLI（gpt-6.3-astra）制定可审批剪辑增强蓝图，自动完成精准剪辑、调色防抖降噪、横转竖构图、去水印、字幕与配音二创，并经 Before/After 视觉自检交付。",
     ),
     ParadigmSpec(
         index=5,

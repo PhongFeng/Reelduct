@@ -2,7 +2,7 @@
 
 Two-stage Director-in-the-loop architecture:
   Stage 1 (`script`):
-    Acquire source video (pluggable Ghost-Downloader-3 / yt-dlp / HTTP / custom plugin OR local uploaded file)
+    Acquire source video (yt-dlp multi-fragment / Direct HTTP / optional custom plugin OR local uploaded file)
     -> Run ffprobe + silence/loudness/scene-cut analysis + keyframe contact sheet + local mlx-whisper transcription
     -> Invoke multimodal Director CLI (`gpt-6.3-astra` with `-i overview_sheet.jpg`) to author editable `storyboard.json`
   Stage 2 (`render`):
@@ -108,7 +108,7 @@ def _parse_downloader_headers(dispatch: RunDispatchMessage) -> dict[str, str]:
 
 
 class VideoEditingEngine(VideoEngine):
-    """Local AI Video Editing & Enhancement Engine with pluggable Ghost-Downloader-3 and MCP tools."""
+    """Local AI Video Editing & Enhancement Engine with yt-dlp / Direct HTTP downloaders and MCP tools."""
 
     paradigm_code = "video_editing"
 
@@ -187,7 +187,7 @@ class VideoEditingEngine(VideoEngine):
                 cancel_event=cancel_event,
             )
         elif source_url:
-            registry = DownloaderRegistry(ghd_bin=self.config.ghd_bin, agent_home=self.config.agent_home)
+            registry = DownloaderRegistry(agent_home=self.config.agent_home)
             headers = _parse_downloader_headers(dispatch)
             dl_result = await registry.download(
                 source_url,
@@ -668,7 +668,6 @@ class VideoEditingEngine(VideoEngine):
         try:
             mcp_env: dict[str, str] = {
                 "REELDUCT_TTS_URL": self.config.tts_url,
-                "REELDUCT_GHD_BIN": self.config.ghd_bin,
                 "REELDUCT_AGENT_HOME": str(self.config.agent_home),
             }
             if dispatch.provider_credentials.get("downloader_headers_json"):

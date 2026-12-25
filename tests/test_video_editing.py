@@ -2,7 +2,7 @@
 
 Zero online model quota consumed! Covers:
 - Paradigm registration & SSRF URL guard
-- Pluggable DownloaderRegistry (Mock Ghost-Downloader-3 `ghd` CLI, custom JSON plugin, auto fallback)
+- Streamlined DownloaderRegistry (Mock yt-dlp multi-fragment CLI, Direct HTTP auto-routing, legacy fallback, custom JSON plugin)
 - Streaming local video upload (`POST /api/studio/uploads/video`) + node pull (`GET /api/node/uploads/{id}`)
 - Downloader Cookie/Header settings masking & project source validation
 - Real FFmpeg analyzer, contact sheet, cut/splice, 9:16 blur_bg reframe, color grading, watermark mask,
@@ -33,7 +33,6 @@ from reelduct.agent.engines.video_editing import editor_ops
 from reelduct.agent.engines.video_editing.analyzer import extract_contact_sheet, probe_video_full
 from reelduct.agent.engines.video_editing.downloaders import (
     DownloaderRegistry,
-    GhostDownloaderAdapter,
     validate_download_url,
 )
 from reelduct.agent.engines.video_editing.engine import VideoEditingEngine
@@ -96,8 +95,8 @@ def _write_test_wav(path: Path, duration_sec: float = 1.2, freq_hz: float = 520.
         wf.writeframes(struct.pack(f"<{n}h", *samples))
 
 
-def _make_mock_ghd_script(tmp_path: Path, payload_file: Path) -> Path:
-    py_script = tmp_path / "mock_ghd.py"
+def _make_mock_ytdlp_script(tmp_path: Path, payload_file: Path, args_record: Path | None = None) -> Path:
+    py_script = tmp_path / "mock_ytdlp.py"
     py_script.write_text(
         f"""
 import json, shutil, sys
@@ -105,30 +104,23 @@ from pathlib import Path
 
 args = sys.argv[1:]
 if not args or args[0] == "--version":
-    print("ghd (Ghost Downloader) 4.7.0-mock")
+    print("2026.12.12-mock")
     sys.exit(0)
-cmd = args[0]
-if cmd == "probe":
-    print(json.dumps({{"result": {{"name": "sample_clip.mp4", "fileSize": {payload_file.stat().st_size}, "files": []}}}}))
-    sys.exit(0)
-if cmd == "add":
-    out_dir = Path(args[args.index("-o") + 1])
-    name = args[args.index("--name") + 1] if "--name" in args else "sample_clip.mp4"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2({str(payload_file)!r}, out_dir / name)
-    print(json.dumps({{"result": [{{"url": args[1], "taskId": "tsk_mock_001", "name": name}}]}}))
-    sys.exit(0)
-if cmd == "task":
-    print(json.dumps({{"result": {{"taskId": "tsk_mock_001", "name": "sample_clip.mp4", "status": "completed", "progress": 100.0, "fileSize": {payload_file.stat().st_size}, "error": None, "files": []}}}}))
-    sys.exit(0)
-if cmd == "remove":
-    print(json.dumps({{"result": ["tsk_mock_001"]}}))
-    sys.exit(0)
-sys.exit(1)
+if {str(args_record) if args_record else None!r}:
+    Path({str(args_record) if args_record else ''!r}).write_text(json.dumps(args), encoding="utf-8")
+out_tmpl = args[args.index("-o") + 1]
+out_path = Path(out_tmpl)
+dest_dir = out_path.parent
+dest_dir.mkdir(parents=True, exist_ok=True)
+fname = "sample_clip.mp4" if "%" in out_path.name else out_path.name
+print("[download]  50.0% of 1.00MiB at 10.00MiB/s ETA 00:00", flush=True)
+shutil.copy2({str(payload_file)!r}, dest_dir / fname)
+print("[download] 100.0% of 1.00MiB in 00:00", flush=True)
+sys.exit(0)
 """,
         encoding="utf-8",
     )
-    wrapper = tmp_path / "ghd"
+    wrapper = tmp_path / "yt-dlp"
     wrapper.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{py_script}' \"$@\"\n", encoding="utf-8")
     wrapper.chmod(0o755)
     return wrapper
@@ -154,9 +146,10 @@ def test_video_editing_paradigm_and_ssrf_guard() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pluggable_downloader_registry_and_mock_ghd(tmp_path: Path) -> None:
+async def test_streamlined_downloader_registry_and_mock_ytdlp(tmp_path: Path) -> None:
     src_sample = _generate_test_mp4(tmp_path / "fixture.mp4", duration_sec=2.0, width=640, height=360)
-    mock_ghd = _make_mock_ghd_script(tmp_path, src_sample)
+    args_rec = tmp_path / "ytdlp_args.json"
+    mock_ytdlp = _make_mock_ytdlp_script(tmp_path, src_sample, args_record=args_rec)
 
     # Also register a declarative custom downloader plugin in downloaders.json
     custom_py = tmp_path / "custom_dl.py"
@@ -183,11 +176,13 @@ async def test_pluggable_downloader_registry_and_mock_ghd(tmp_path: Path) -> Non
         encoding="utf-8",
     )
 
-    registry = DownloaderRegistry(ghd_bin=str(mock_ghd), agent_home=tmp_path)
+    registry = DownloaderRegistry(yt_dlp_bin=str(mock_ytdlp), agent_home=tmp_path)
     probed = await registry.probe_all(dict(os.environ))
     by_id = {p.id: p for p in probed}
-    assert by_id["ghost_downloader"].available is True
-    assert "4.7.0-mock" in by_id["ghost_downloader"].version
+    assert "ghost_downloader" not in by_id
+    assert by_id["yt_dlp"].available is True
+    assert "2026.12.12-mock" in by_id["yt_dlp"].version
+    assert by_id["direct_http"].available is True
     assert by_id["custom_fast"].available is True
 
     events: list[str] = []
@@ -195,17 +190,28 @@ async def test_pluggable_downloader_registry_and_mock_ghd(tmp_path: Path) -> Non
     async def emit(stage: str, kind: str, title: str, detail: str, progress: float | None, meta: dict | None) -> None:
         events.append(title)
 
-    # Auto mode must choose Ghost-Downloader-3 first
+    # Auto mode for video webpage URL must choose yt-dlp with multi-fragment flags
     dl_res = await registry.download(
-        "https://example.com/watch/demo.mp4",
-        tmp_path / "dl_ghd",
+        "https://www.bilibili.com/video/BV1testdemo",
+        tmp_path / "dl_ytdlp",
         plugin_id="auto",
         env=dict(os.environ),
         emit=emit,
     )
-    assert dl_res.plugin_id == "ghost_downloader"
+    assert dl_res.plugin_id == "yt_dlp"
     assert dl_res.local_path.is_file() and dl_res.file_size_bytes == src_sample.stat().st_size
-    assert any("Ghost-Downloader-3" in t for t in events)
+    assert any("yt-dlp" in t for t in events)
+    recorded = json.loads(args_rec.read_text(encoding="utf-8"))
+    assert "--concurrent-fragments" in recorded
+
+    # Legacy ghost_downloader value degrades gracefully to auto
+    dl_legacy = await registry.download(
+        "https://www.bilibili.com/video/BV1legacy",
+        tmp_path / "dl_legacy",
+        plugin_id="ghost_downloader",
+        env=dict(os.environ),
+    )
+    assert dl_legacy.plugin_id == "yt_dlp"
 
     # Explicit custom plugin works cleanly
     dl_custom = await registry.download(
@@ -460,10 +466,11 @@ async def test_video_edit_mcp_stdio_handshake_and_tools(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_video_editing_engine_stage1_and_stage2_mock_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Full offline two-stage VideoEditingEngine flow using Mock Ghost-Downloader-3 and Mock Codex CLI."""
+    """Full offline two-stage VideoEditingEngine flow using Mock yt-dlp and Mock Codex CLI."""
     monkeypatch.setenv("REELDUCT_DISABLE_WHISPER", "1")
     src_fixture = _generate_test_mp4(tmp_path / "remote_src.mp4", duration_sec=3.0, width=1280, height=720)
-    mock_ghd = _make_mock_ghd_script(tmp_path, src_fixture)
+    mock_ytdlp = _make_mock_ytdlp_script(tmp_path, src_fixture)
+    monkeypatch.setenv("REELDUCT_YTDLP_BIN", str(mock_ytdlp))
 
     # Mock Codex CLI: writes storyboard.json in Stage 1 and records whether `-i` contact sheet was passed
     seen_args_file = tmp_path / "codex_args.json"
@@ -513,7 +520,6 @@ print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", 
         {
             "agent_home": str(tmp_path / "agent_home"),
             "codex_bin": str(fake_codex_sh),
-            "ghd_bin": str(mock_ghd),
         }
     )
     engine = VideoEditingEngine(cfg, EvolutionMemory(cfg.memory_file))
@@ -523,7 +529,7 @@ print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", 
         emitted.append((stage, title))
 
     opts = GenerationOptions(
-        source_url="https://example.com/demo/source.mp4",
+        source_url="https://www.bilibili.com/video/BV1demo123",
         downloader_plugin="auto",
         aspect_ratio="16:9",
         color_grade_preset="warm_cinema",
@@ -544,7 +550,7 @@ print(json.dumps({{"type": "item.completed", "item": {{"type": "agent_message", 
     assert r1.mode == "script"
     assert r1.storyboard is not None
     assert r1.storyboard["source_info"]["width"] == 1280
-    assert r1.storyboard["source_info"]["plugin_id"] == "ghost_downloader"
+    assert r1.storyboard["source_info"]["plugin_id"] == "yt_dlp"
     codex_args = json.loads(seen_args_file.read_text(encoding="utf-8"))
     assert "-i" in codex_args  # overview_sheet.jpg passed directly to multimodal Codex CLI!
 

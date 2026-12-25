@@ -347,8 +347,8 @@ class NodeCapabilities(BaseModel):
     blender_metal_ready: bool = False
     mcp_server_ready: bool = False
     asset3d_provider_configured: bool = False
-    ghost_downloader_available: bool = False
-    ghost_downloader_version: str = ""
+    yt_dlp_available: bool = False
+    yt_dlp_version: str = ""
     whisper_available: bool = False
     video_edit_mcp_ready: bool = False
     downloader_plugins: list[DownloaderPluginInfo] = Field(default_factory=list)

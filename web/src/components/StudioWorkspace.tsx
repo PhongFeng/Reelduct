@@ -411,7 +411,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
   const [enableSubtitles, setEnableSubtitles] = useState<boolean>(true);
   const [referenceAssetIds, setReferenceAssetIds] = useState<string[]>([]);
 
-  // Video Editing & Enhancement state (URL via pluggable Ghost-Downloader-3 OR local upload)
+  // Video Editing & Enhancement state (URL via yt-dlp / Direct HTTP OR local upload)
   const [sourceMode, setSourceMode] = useState<"url" | "upload">("url");
   const [sourceUrl, setSourceUrl] = useState("");
   const [sourceUploadId, setSourceUploadId] = useState("");
@@ -1806,7 +1806,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                       : isOrchestration
                       ? "Blender 5.3 · 5 阶段 3D MCP 制片"
                       : isEditing
-                      ? "Ghost-Downloader-3 + 本地后期增强闭环"
+                      ? "yt-dlp + 本地后期增强闭环"
                       : isDigitalHuman
                       ? "VRoid 虚拟主播 · 4K 虚拟制片影棚"
                       : "两阶段可控流程"}
@@ -1817,7 +1817,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                       : isOrchestration
                       ? "第一步由总导演 CLI 策划 3D 世界观、概念图、角色骨骼与分镜运镜 → 审批锁定后通过 Blender 5.3 MCP 自动完成配音定帧、概念生图、3D 建模与视觉自检、骨骼动画与 6 宫格审查、Metal GPU 渲染成片。"
                       : isEditing
-                      ? "第一步在下方粘贴视频链接（默认由可插拔 Ghost-Downloader-3 多线程下载）或上传本地视频 → 算力节点自动执行原片体检、抽帧拼图与 mlx-whisper 语音识别，由 Codex (gpt-6.3-astra) 输出可审阅剪辑蓝图 → 审批后调用本地后期 MCP 执行精剪、画幅重构、调色、字幕、Before/After 视觉自检与高清封装。"
+                      ? "第一步在下方粘贴视频链接（自动识别直链或由 yt-dlp 多线程分片下载）或上传本地视频 → 算力节点自动执行原片体检、抽帧拼图与 mlx-whisper 语音识别，由 Codex (gpt-6.3-astra) 输出可审阅剪辑蓝图 → 审批后调用本地后期 MCP 执行精剪、画幅重构、调色、字幕、Before/After 视觉自检与高清封装。"
                       : isDigitalHuman
                       ? "内置高精 VRoid .vrm 虚拟主播（支持在「参数设置」中上传自有 .vrm / .glb / .fbx 模型），搭配 4K AI 实景虚化摄影棚与 Poly Haven Studio HDRI、f/2.4 光学景深及精准中文音素口型手势同步。"
                       : "第一步先生成分镜与口语脚本（不限时长，按内容自然编排）→ 审阅满意后一键审批再合成语音并渲染成片。"}
@@ -2084,10 +2084,10 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                       <select
                         className="select"
                         style={{ fontSize: 11.5 }}
-                        value={downloaderPlugin}
+                        value={downloaderPlugin === "ghost_downloader" ? "auto" : downloaderPlugin}
                         onChange={(e) => setDownloaderPlugin(e.target.value)}
                       >
-                        <option value="auto">自动（Ghost-Downloader-3 优先）</option>
+                        <option value="auto">自动（直链优先 HTTP，视频站走 yt-dlp）</option>
                         {downloaderPlugins.length > 0 ? (
                           downloaderPlugins.map((dp) => (
                             <option key={dp.id} value={dp.id} disabled={!dp.available}>
@@ -2097,8 +2097,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                           ))
                         ) : (
                           <>
-                            <option value="ghost_downloader">Ghost-Downloader-3 (默认 · 多线程/全站)</option>
-                            <option value="yt_dlp">yt-dlp (视频站点兼容)</option>
+                            <option value="yt_dlp">yt-dlp（全站视频 · 多线程分片）</option>
                             <option value="direct_http">HTTP 直链流式下载</option>
                           </>
                         )}
@@ -2111,7 +2110,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                   <input
                     className="input"
                     style={{ fontSize: 12.5 }}
-                    placeholder="粘贴视频链接（支持直链 MP4 / B 站 / YouTube / M3U8 等，由算力节点 Ghost-Downloader-3 下载）"
+                    placeholder="粘贴视频链接（支持 B 站 / YouTube / 抖音 / M3U8 或直链 MP4 / MOV）"
                     value={sourceUrl}
                     onChange={(e) => setSourceUrl(e.target.value)}
                   />
@@ -3547,10 +3546,10 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                     视频下载器
                     <select
                       className="select"
-                      value={downloaderPlugin}
+                      value={downloaderPlugin === "ghost_downloader" ? "auto" : downloaderPlugin}
                       onChange={(e) => setDownloaderPlugin(e.target.value)}
                     >
-                      <option value="auto">自动（Ghost-Downloader-3 优先）</option>
+                      <option value="auto">自动（直链优先 HTTP，视频站走 yt-dlp）</option>
                       {downloaderPlugins.length > 0 ? (
                         downloaderPlugins.map((dp) => (
                           <option key={dp.id} value={dp.id} disabled={!dp.available}>
@@ -3560,8 +3559,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                         ))
                       ) : (
                         <>
-                          <option value="ghost_downloader">Ghost-Downloader-3 (默认 · 多线程/全站)</option>
-                          <option value="yt_dlp">yt-dlp (视频站点兼容)</option>
+                          <option value="yt_dlp">yt-dlp（全站视频 · 多线程分片）</option>
                           <option value="direct_http">HTTP 直链流式下载</option>
                         </>
                       )}
