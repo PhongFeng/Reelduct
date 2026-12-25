@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import {
   api,
@@ -27,6 +27,11 @@ export default function App() {
   const [showcaseItems, setShowcaseItems] = useState<ShowcaseItem[]>([]);
   const [bootstrap, setBootstrap] = useState<StudioBootstrap | null>(null);
   const [viewMode, setViewMode] = useState<"studio" | "assets" | "showcase">("showcase");
+  const [mountedViews, setMountedViews] = useState<{ studio: boolean; assets: boolean; showcase: boolean }>({
+    studio: false,
+    assets: false,
+    showcase: true,
+  });
   const [selectedParadigm, setSelectedParadigm] = useState<string>("programmatic_code");
   const [inspectParadigm, setInspectParadigm] = useState<ParadigmSpec | null>(null);
   const [showLogin, setShowLogin] = useState(false);
@@ -37,18 +42,25 @@ export default function App() {
     category?: AssetCategory;
   } | null>(null);
   const [ready, setReady] = useState(false);
+  const lastNodesSigRef = useRef<string>("");
 
-  const loadPublic = async () => {
+  const switchViewMode = useCallback((mode: "studio" | "assets" | "showcase") => {
+    setViewMode(mode);
+    setMountedViews((prev) => (prev[mode] ? prev : { ...prev, [mode]: true }));
+  }, []);
+
+  const loadPublic = useCallback(async () => {
     const pub = await api.publicShowcase();
     setParadigms(pub.paradigms);
     setShowcaseItems(pub.items);
-  };
+  }, []);
 
-  const loadStudio = async () => {
+  const loadStudio = useCallback(async () => {
     const data = await api.studioBootstrap();
+    lastNodesSigRef.current = JSON.stringify(data.nodes || []);
     setBootstrap(data);
     setParadigms(data.paradigms);
-  };
+  }, []);
 
   const refreshAssets = useCallback(async () => {
     try {
@@ -59,47 +71,57 @@ export default function App() {
     }
   }, []);
 
-  const handleUseAssetInStudio = useCallback((asset: AssetItem) => {
-    const targetParadigm =
-      asset.category === "avatar" || asset.category === "studio_backdrop" || asset.category === "motion"
-        ? "digital_human"
-        : "agent_orchestration";
-    setSelectedParadigm(targetParadigm);
-    setPendingAssetToUse(asset);
-    setViewMode("studio");
-  }, []);
+  const handleUseAssetInStudio = useCallback(
+    (asset: AssetItem) => {
+      const targetParadigm =
+        asset.category === "avatar" || asset.category === "studio_backdrop" || asset.category === "motion"
+          ? "digital_human"
+          : "agent_orchestration";
+      setSelectedParadigm(targetParadigm);
+      setPendingAssetToUse(asset);
+      switchViewMode("studio");
+    },
+    [switchViewMode]
+  );
 
   const handleOpenAssetLibrary = useCallback(
     (launch?: { action?: "upload" | "generate" | "extract_motion"; category?: AssetCategory }) => {
       if (launch) setAssetLibraryLaunch(launch);
-      setViewMode("assets");
+      switchViewMode("assets");
     },
-    []
+    [switchViewMode]
   );
 
-  const refreshAll = async () => {
+  const refreshAll = useCallback(async () => {
     const me = await api.authMe();
     setAuth(me);
-    await loadPublic();
     if (me.authenticated) {
-      await loadStudio();
+      await Promise.all([loadPublic(), loadStudio()]);
+      setMountedViews({ studio: true, assets: false, showcase: false });
       setViewMode("studio");
     } else {
+      await loadPublic();
+      lastNodesSigRef.current = "";
       setBootstrap(null);
+      setMountedViews({ studio: false, assets: false, showcase: true });
       setViewMode("showcase");
     }
     setReady(true);
-  };
+  }, [loadPublic, loadStudio]);
 
   useEffect(() => {
     void refreshAll();
-  }, []);
+  }, [refreshAll]);
 
   useEffect(() => {
     if (!auth.authenticated) return;
     const timer = window.setInterval(async () => {
+      if (document.hidden) return;
       try {
         const res = await api.listNodes();
+        const sig = JSON.stringify(res.nodes || []);
+        if (sig === lastNodesSigRef.current) return;
+        lastNodesSigRef.current = sig;
         setBootstrap((prev) => (prev ? { ...prev, nodes: res.nodes } : prev));
       } catch {
         // ignore transient poll errors
@@ -108,18 +130,34 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [auth.authenticated]);
 
-  const handleSelectParadigm = (code: string) => {
-    const spec = paradigms.find((p) => p.code === code);
-    if (spec && spec.status !== "active") {
-      setInspectParadigm(spec);
-    } else {
-      setSelectedParadigm(code);
-      setInspectParadigm(null);
-      if (auth.authenticated) {
-        setViewMode("studio");
+  const handleSelectParadigm = useCallback(
+    (code: string) => {
+      const spec = paradigms.find((p) => p.code === code);
+      if (spec && spec.status !== "active") {
+        setInspectParadigm(spec);
+      } else {
+        setSelectedParadigm(code);
+        setInspectParadigm(null);
+        if (auth.authenticated) {
+          switchViewMode("studio");
+        }
       }
-    }
-  };
+    },
+    [paradigms, auth.authenticated, switchViewMode]
+  );
+
+  const handleOpenLogin = useCallback(() => setShowLogin(true), []);
+  const handleOpenNodeDrawer = useCallback(() => setShowNodeDrawer(true), []);
+  const handleConsumePendingAsset = useCallback(() => setPendingAssetToUse(null), []);
+  const handleConsumeLaunch = useCallback(() => setAssetLibraryLaunch(null), []);
+  const handleEnterStudio = useCallback(() => switchViewMode("studio"), [switchViewMode]);
+  const handleLogout = useCallback(async () => {
+    await api.logout();
+    await refreshAll();
+  }, [refreshAll]);
+  const handleRefreshProjects = useCallback(async () => {
+    await Promise.all([loadStudio(), loadPublic()]);
+  }, [loadStudio, loadPublic]);
 
   if (!ready) {
     return (
@@ -137,55 +175,75 @@ export default function App() {
         onSelectParadigm={handleSelectParadigm}
         auth={auth}
         viewMode={viewMode}
-        onChangeView={setViewMode}
+        onChangeView={switchViewMode}
         nodes={bootstrap?.nodes || []}
-        onOpenLogin={() => setShowLogin(true)}
-        onLogout={async () => {
-          await api.logout();
-          await refreshAll();
-        }}
-        onOpenNodeDrawer={() => setShowNodeDrawer(true)}
+        onOpenLogin={handleOpenLogin}
+        onLogout={handleLogout}
+        onOpenNodeDrawer={handleOpenNodeDrawer}
       />
 
-      {auth.authenticated && viewMode === "studio" && bootstrap ? (
-        <StudioWorkspace
-          selectedParadigm={selectedParadigm}
-          onSelectParadigm={handleSelectParadigm}
-          projects={bootstrap.projects}
-          voices={bootstrap.voices}
-          aspectRatios={bootstrap.aspect_ratios}
-          nativeVideoModels={bootstrap.native_video_models || []}
-          videoApiConfig={bootstrap.video_api_config}
-          nodes={bootstrap.nodes}
-          assets={bootstrap.assets || []}
-          pendingAssetToUse={pendingAssetToUse}
-          onConsumePendingAsset={() => setPendingAssetToUse(null)}
-          onOpenAssetLibrary={handleOpenAssetLibrary}
-          onRefreshAssets={refreshAssets}
-          onOpenNodeDrawer={() => setShowNodeDrawer(true)}
-          onRefreshProjects={async () => {
-            await loadStudio();
-            await loadPublic();
-          }}
-        />
-      ) : auth.authenticated && viewMode === "assets" && bootstrap ? (
-        <AssetLibraryView
-          assets={bootstrap.assets || []}
-          nodes={bootstrap.nodes}
-          voices={bootstrap.voices}
-          videoApiConfig={bootstrap.video_api_config}
-          initialLaunch={assetLibraryLaunch}
-          onConsumeLaunch={() => setAssetLibraryLaunch(null)}
-          onRefreshAssets={refreshAssets}
-          onUseAssetInStudio={handleUseAssetInStudio}
-          onOpenNodeDrawer={() => setShowNodeDrawer(true)}
-        />
+      {auth.authenticated && bootstrap ? (
+        <>
+          {mountedViews.studio && (
+            <div className="view-panel" hidden={viewMode !== "studio"}>
+              <StudioWorkspace
+                isActive={viewMode === "studio"}
+                selectedParadigm={selectedParadigm}
+                onSelectParadigm={handleSelectParadigm}
+                projects={bootstrap.projects}
+                voices={bootstrap.voices}
+                aspectRatios={bootstrap.aspect_ratios}
+                nativeVideoModels={bootstrap.native_video_models || []}
+                videoApiConfig={bootstrap.video_api_config}
+                nodes={bootstrap.nodes}
+                assets={bootstrap.assets || []}
+                pendingAssetToUse={pendingAssetToUse}
+                onConsumePendingAsset={handleConsumePendingAsset}
+                onOpenAssetLibrary={handleOpenAssetLibrary}
+                onRefreshAssets={refreshAssets}
+                onOpenNodeDrawer={handleOpenNodeDrawer}
+                onRefreshProjects={handleRefreshProjects}
+              />
+            </div>
+          )}
+
+          {mountedViews.assets && (
+            <div className="view-panel view-panel-scroll" hidden={viewMode !== "assets"}>
+              <AssetLibraryView
+                isActive={viewMode === "assets"}
+                assets={bootstrap.assets || []}
+                nodes={bootstrap.nodes}
+                voices={bootstrap.voices}
+                videoApiConfig={bootstrap.video_api_config}
+                initialLaunch={assetLibraryLaunch}
+                onConsumeLaunch={handleConsumeLaunch}
+                onRefreshAssets={refreshAssets}
+                onUseAssetInStudio={handleUseAssetInStudio}
+                onOpenNodeDrawer={handleOpenNodeDrawer}
+              />
+            </div>
+          )}
+
+          {mountedViews.showcase && (
+            <div className="view-panel" hidden={viewMode !== "showcase"}>
+              <ShowcaseGallery
+                isActive={viewMode === "showcase"}
+                paradigms={paradigms}
+                items={showcaseItems}
+                authenticated={auth.authenticated}
+                onEnterStudio={handleEnterStudio}
+                onSelectParadigm={handleSelectParadigm}
+              />
+            </div>
+          )}
+        </>
       ) : (
         <ShowcaseGallery
+          isActive={true}
           paradigms={paradigms}
           items={showcaseItems}
           authenticated={auth.authenticated}
-          onEnterStudio={() => setViewMode("studio")}
+          onEnterStudio={handleEnterStudio}
           onSelectParadigm={handleSelectParadigm}
         />
       )}

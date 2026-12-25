@@ -8,6 +8,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, W
 from fastapi.responses import FileResponse
 
 from reelduct.core.protocol import NodeHelloMessage
+from reelduct.server.media import schedule_web_renditions
 
 logger = logging.getLogger("reelduct.node_route")
 router = APIRouter(prefix="/api/node", tags=["node"])
@@ -107,6 +108,7 @@ async def upload_run_artifacts(
         height=int(meta.get("height", 0)),
         file_size_bytes=video_size,
     )
+    schedule_web_renditions(run_dir)
     return {"artifact_id": artifact["id"], "version": artifact["version"], "size_bytes": video_size}
 
 

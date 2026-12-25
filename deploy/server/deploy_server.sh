@@ -20,7 +20,11 @@ sudo /opt/reelduct/venv/bin/pip install --upgrade pip wheel
 sudo /opt/reelduct/venv/bin/pip install --no-cache-dir -e "/opt/reelduct/app[server]"
 
 sudo chown -R reelduct:reelduct /var/lib/reelduct
-sudo chmod 750 /var/lib/reelduct
+sudo chmod 711 /var/lib/reelduct
+sudo chmod 755 /var/lib/reelduct/artifacts
+sudo find /var/lib/reelduct/artifacts -maxdepth 3 \( -path '/var/lib/reelduct/artifacts/prj_*' -o -path '/var/lib/reelduct/artifacts/_assets*' \) -type d -exec chmod 755 {} + 2>/dev/null || true
+sudo find /var/lib/reelduct/artifacts -maxdepth 4 \( -path '/var/lib/reelduct/artifacts/prj_*/*' -o -path '/var/lib/reelduct/artifacts/_assets/*' \) -type f -exec chmod 644 {} + 2>/dev/null || true
+sudo find /var/lib/reelduct -maxdepth 1 -name 'reelduct.db*' -exec chmod 600 {} + 2>/dev/null || true
 
 sudo cp /opt/reelduct/app/deploy/server/reelduct.service /etc/systemd/system/reelduct.service
 sudo cp /opt/reelduct/app/deploy/server/reelduct.nginx /etc/nginx/sites-available/reelduct
@@ -36,4 +40,5 @@ sleep 2
 sudo systemctl is-active reelduct.service
 curl -fsS http://127.0.0.1:8787/api/health
 echo ""
+sudo -u reelduct /opt/reelduct/venv/bin/reelduct optimize-media --data-dir /var/lib/reelduct || true
 echo "Reelduct server deployed successfully."

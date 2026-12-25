@@ -15,7 +15,7 @@ interface Props {
   onOpenNodeDrawer: () => void;
 }
 
-export const ParadigmBar: React.FC<Props> = ({
+export const ParadigmBar: React.FC<Props> = React.memo(({
   paradigms,
   selectedParadigm,
   onSelectParadigm,
@@ -142,4 +142,4 @@ export const ParadigmBar: React.FC<Props> = ({
       )}
     </header>
   );
-};
+});

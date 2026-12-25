@@ -18,6 +18,7 @@ class ServerConfig:
     session_secret: str
     session_ttl_sec: int
     node_token: str
+    accel_redirect_prefix: str = ""
 
     @property
     def db_path(self) -> Path:
@@ -52,4 +53,9 @@ class ServerConfig:
             session_secret=str(ov.get("session_secret") if "session_secret" in ov else os.environ.get("REELDUCT_SESSION_SECRET", "")).strip(),
             session_ttl_sec=int(ov.get("session_ttl_sec") or os.environ.get("REELDUCT_SESSION_TTL") or 604800),
             node_token=str(ov.get("node_token") if "node_token" in ov else os.environ.get("REELDUCT_NODE_TOKEN", "")).strip(),
+            accel_redirect_prefix=str(
+                ov.get("accel_redirect_prefix")
+                if "accel_redirect_prefix" in ov
+                else os.environ.get("REELDUCT_ACCEL_REDIRECT_PREFIX", "")
+            ).strip(),
         )

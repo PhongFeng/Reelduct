@@ -33,6 +33,7 @@ import {
 } from "./AssetPickerModal";
 
 interface Props {
+  isActive?: boolean;
   assets: AssetItem[];
   nodes: ComputeNode[];
   voices: VoicePreset[];
@@ -76,7 +77,8 @@ const ACCEPT_BY_CATEGORY: Record<AssetCategory, string> = {
   hdri: ".exr,.hdr",
 };
 
-export const AssetLibraryView: React.FC<Props> = ({
+export const AssetLibraryView: React.FC<Props> = React.memo(({
+  isActive = true,
   assets,
   nodes,
   voices,
@@ -160,14 +162,14 @@ export const AssetLibraryView: React.FC<Props> = ({
     onConsumeLaunch?.();
   }, [initialLaunch, onConsumeLaunch]);
 
-  // Auto-poll while any asset job is running on Mac mini
+  // Auto-poll while any asset job is running on Mac mini (only while view is active)
   useEffect(() => {
-    if (!hasProcessing && !syncing) return;
+    if (!isActive || (!hasProcessing && !syncing)) return;
     const timer = window.setInterval(() => {
-      void onRefreshAssets();
+      if (!document.hidden) void onRefreshAssets();
     }, 3500);
     return () => window.clearInterval(timer);
-  }, [hasProcessing, syncing, onRefreshAssets]);
+  }, [isActive, hasProcessing, syncing, onRefreshAssets]);
 
   // Keep detail modal synced with latest asset record
   useEffect(() => {
@@ -522,7 +524,7 @@ export const AssetLibraryView: React.FC<Props> = ({
               >
                 <div className={`asset-thumb-box ${catMeta.aspect}`}>
                   {thumb ? (
-                    <img src={thumb} alt={asset.name} loading="lazy" />
+                    <img src={thumb} alt={asset.name} loading="lazy" decoding="async" />
                   ) : (
                     <div className="asset-thumb-fallback">
                       {asset.status === "processing" ? (
@@ -1147,4 +1149,4 @@ export const AssetLibraryView: React.FC<Props> = ({
       )}
     </main>
   );
-};
+});

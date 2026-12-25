@@ -6,7 +6,7 @@ import json
 from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from reelduct.core.models import (
@@ -18,6 +18,7 @@ from reelduct.core.models import (
     RunMode,
 )
 from reelduct.core.paradigms import PARADIGMS, get_paradigm
+from reelduct.server.media import build_media_response
 
 router = APIRouter(prefix="/api/studio", tags=["studio"])
 
@@ -117,11 +118,23 @@ def _derive_title(title: str, prompt: str) -> str:
     return first_line[:48] + ("…" if len(first_line) > 48 else "")
 
 
-def _enrich_artifact(project_id: str, art: dict[str, Any]) -> dict[str, Any]:
+def _enrich_artifact(project_id: str, art: dict[str, Any], storage: Any | None = None) -> dict[str, Any]:
+    web_path = storage.resolve_file(project_id, art["run_id"], "web.mp4", public=False) if storage else None
+    poster_web_path = storage.resolve_file(project_id, art["run_id"], "poster_web.jpg", public=False) if storage else None
+    video_url = f"/api/studio/media/{project_id}/{art['run_id']}/final.mp4"
+    play_url = f"/api/studio/media/{project_id}/{art['run_id']}/web.mp4" if web_path else video_url
+    poster_url = (
+        f"/api/studio/media/{project_id}/{art['run_id']}/poster_web.jpg"
+        if poster_web_path
+        else (f"/api/studio/media/{project_id}/{art['run_id']}/poster.jpg" if art.get("poster_relpath") else None)
+    )
     return {
         **art,
-        "video_url": f"/api/studio/media/{project_id}/{art['run_id']}/final.mp4",
-        "poster_url": f"/api/studio/media/{project_id}/{art['run_id']}/poster.jpg" if art.get("poster_relpath") else None,
+        "video_url": video_url,
+        "play_url": play_url,
+        "has_web_stream": bool(web_path),
+        "web_file_size_bytes": web_path.stat().st_size if web_path else None,
+        "poster_url": poster_url,
         "qc_url": f"/api/studio/media/{project_id}/{art['run_id']}/qc.json" if art.get("qc_relpath") else None,
         "storyboard_url": f"/api/studio/media/{project_id}/{art['run_id']}/storyboard.json" if art.get("storyboard_relpath") else None,
         "source_url": f"/api/studio/media/{project_id}/{art['run_id']}/source_bundle.json" if art.get("source_relpath") else None,
@@ -131,10 +144,11 @@ def _enrich_artifact(project_id: str, art: dict[str, Any]) -> dict[str, Any]:
 @router.get("/bootstrap")
 async def studio_bootstrap(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
     db = request.app.state.db
+    storage = request.app.state.storage
     projects = db.list_projects(limit=100)
     for p in projects:
         if p.get("latest_artifact"):
-            p["latest_artifact"] = _enrich_artifact(p["id"], p["latest_artifact"])
+            p["latest_artifact"] = _enrich_artifact(p["id"], p["latest_artifact"], storage)
     return {
         "paradigms": [p.model_dump() for p in PARADIGMS],
         "voices": [v.model_dump() for v in QWEN3_VOICES],
@@ -259,10 +273,11 @@ async def list_nodes(request: Request, _: str = Depends(require_operator_dep)) -
 
 @router.get("/projects")
 async def list_projects(request: Request, _: str = Depends(require_operator_dep)) -> dict[str, Any]:
+    storage = request.app.state.storage
     projects = request.app.state.db.list_projects(limit=100)
     for p in projects:
         if p.get("latest_artifact"):
-            p["latest_artifact"] = _enrich_artifact(p["id"], p["latest_artifact"])
+            p["latest_artifact"] = _enrich_artifact(p["id"], p["latest_artifact"], storage)
     return {"projects": projects}
 
 
@@ -369,6 +384,8 @@ async def create_project(
 async def get_project(
     project_id: str,
     request: Request,
+    include_sources: bool = Query(default=True),
+    events_limit: int = Query(default=500, ge=10, le=1000),
     _: str = Depends(require_operator_dep),
 ) -> dict[str, Any]:
     db = request.app.state.db
@@ -378,7 +395,7 @@ async def get_project(
         raise HTTPException(status_code=404, detail="Project not found")
     messages = db.list_messages(project_id)
     runs = db.list_runs(project_id)
-    artifacts = [_enrich_artifact(project_id, a) for a in db.list_artifacts(project_id)]
+    artifacts = [_enrich_artifact(project_id, a, storage) for a in db.list_artifacts(project_id)]
     latest_storyboard = project.get("draft_storyboard")
     latest_sources = None
     latest_qc = None
@@ -386,15 +403,20 @@ async def get_project(
         top = artifacts[0]
         if latest_storyboard is None:
             latest_storyboard = storage.read_json(project_id, top["run_id"], "storyboard.json")
-        latest_sources = storage.read_json(project_id, top["run_id"], "source_bundle.json")
+        if include_sources:
+            latest_sources = storage.read_json(project_id, top["run_id"], "source_bundle.json")
         latest_qc = storage.read_json(project_id, top["run_id"], "qc.json")
-    latest_events = db.list_run_events(runs[0]["id"]) if runs else []
+    if runs:
+        latest_events, total_events_count = db.list_recent_run_events(runs[0]["id"], limit=events_limit)
+    else:
+        latest_events, total_events_count = [], 0
     return {
         "project": project,
         "messages": messages,
         "runs": runs,
         "artifacts": artifacts,
         "latest_events": latest_events,
+        "total_events_count": total_events_count,
         "latest_storyboard": latest_storyboard,
         "latest_sources": latest_sources,
         "latest_qc": latest_qc,
@@ -905,9 +927,11 @@ async def studio_media(
     run_id: str,
     filename: str,
     request: Request,
+    download: bool = Query(default=False),
     _: str = Depends(require_operator_dep),
-) -> FileResponse:
+) -> Response:
     storage = request.app.state.storage
+    cfg = request.app.state.config
     path = storage.resolve_file(project_id, run_id, filename, public=False)
     if not path:
         raise HTTPException(status_code=404, detail="Artifact file not found")
@@ -917,7 +941,15 @@ async def studio_media(
         media_type = "image/jpeg"
     else:
         media_type = "application/json"
-    return FileResponse(path, media_type=media_type, filename=filename)
+    return build_media_response(
+        path,
+        artifacts_root=storage.root,
+        media_type=media_type,
+        filename=filename,
+        cache_control="private, max-age=31536000, immutable",
+        download=download,
+        accel_redirect_prefix=cfg.accel_redirect_prefix,
+    )
 
 
 @router.get("/evolution")

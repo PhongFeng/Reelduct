@@ -10,9 +10,11 @@ from typing import Any
 
 from fastapi import UploadFile
 
+from reelduct.server.media import make_world_readable
+
 SAFE_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9_-]{2,64}$")
-ALLOWED_STUDIO_FILES = {"final.mp4", "poster.jpg", "qc.json", "storyboard.json", "source_bundle.json"}
-ALLOWED_PUBLIC_FILES = {"final.mp4", "poster.jpg"}
+ALLOWED_STUDIO_FILES = {"final.mp4", "web.mp4", "poster.jpg", "poster_web.jpg", "qc.json", "storyboard.json", "source_bundle.json"}
+ALLOWED_PUBLIC_FILES = {"final.mp4", "web.mp4", "poster.jpg", "poster_web.jpg"}
 ALLOWED_SOURCE_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".flv", ".ts"}
 ALLOWED_AUDIO_UPLOAD_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
 ALLOWED_AVATAR_UPLOAD_EXTS = {".vrm", ".glb", ".gltf", ".fbx", ".pmx"}
@@ -45,6 +47,7 @@ class ArtifactStorage:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        make_world_readable(self.root, is_dir=True)
 
     def _validate_segment(self, value: str) -> str:
         if not SAFE_SEGMENT_RE.match(value):
@@ -58,6 +61,8 @@ class ArtifactStorage:
         if self.root not in target.parents:
             raise ValueError("Path escapes artifact root")
         target.mkdir(parents=True, exist_ok=True)
+        make_world_readable(target.parent, is_dir=True)
+        make_world_readable(target, is_dir=True)
         return target
 
     def resolve_file(self, project_id: str, run_id: str, filename: str, *, public: bool = False) -> Path | None:
@@ -86,6 +91,7 @@ class ArtifactStorage:
                     out.write(chunk)
                     total += len(chunk)
             tmp.replace(dest)
+            make_world_readable(dest)
             return total
         finally:
             if tmp.exists():
@@ -293,6 +299,7 @@ class ArtifactStorage:
     def asset_thumbs_dir(self) -> Path:
         d = (self.root / "_assets").resolve()
         d.mkdir(parents=True, exist_ok=True)
+        make_world_readable(d, is_dir=True)
         return d
 
     async def save_asset_thumb(self, asset_id: str, upload: UploadFile) -> str:
@@ -301,6 +308,7 @@ class ArtifactStorage:
         if self.asset_thumbs_dir not in adir.parents:
             raise ValueError("Invalid asset thumbnail directory")
         adir.mkdir(parents=True, exist_ok=True)
+        make_world_readable(adir, is_dir=True)
         dest = adir / "thumb.jpg"
         await self.save_upload(dest, upload)
         return f"_assets/{aid}/thumb.jpg"

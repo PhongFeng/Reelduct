@@ -955,6 +955,34 @@ class Database:
                 for r in rows
             ]
 
+    def list_recent_run_events(self, run_id: str, limit: int = 120) -> tuple[list[dict[str, Any]], int]:
+        with self._lock:
+            total = int(
+                self._conn.execute(
+                    "SELECT COUNT(*) FROM run_events WHERE run_id = ?",
+                    (run_id,),
+                ).fetchone()[0]
+            )
+            rows = self._conn.execute(
+                "SELECT * FROM run_events WHERE run_id = ? ORDER BY seq DESC LIMIT ?",
+                (run_id, limit),
+            ).fetchall()
+            events = [
+                {
+                    "run_id": r["run_id"],
+                    "seq": r["seq"],
+                    "stage": r["stage"],
+                    "kind": r["kind"],
+                    "title": r["title"],
+                    "detail": r["detail"],
+                    "progress": r["progress"],
+                    "meta": json.loads(r["meta_json"] or "{}"),
+                    "created_at": r["created_at"],
+                }
+                for r in reversed(rows)
+            ]
+            return events, total
+
     # -------------------------------------------------------------- Artifacts
     def create_artifact(
         self,

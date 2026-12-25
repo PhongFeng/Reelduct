@@ -8,6 +8,7 @@ Type=simple
 User=reelduct
 Group=reelduct
 WorkingDirectory=/opt/reelduct/app
+Environment=REELDUCT_ACCEL_REDIRECT_PREFIX=/_internal_artifacts
 EnvironmentFile=/etc/reelduct/runtime.env
 StateDirectory=reelduct
 ExecStart=/opt/reelduct/venv/bin/reelduct server --host 127.0.0.1 --port 8787 --data-dir /var/lib/reelduct --web-dist /opt/reelduct/web/dist

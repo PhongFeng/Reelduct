@@ -1,3 +1,8 @@
+upstream reelduct_backend {
+    server 127.0.0.1:8787;
+    keepalive 16;
+}
+
 server {
     listen 80;
     server_name reelduct.agentrib.com;
@@ -6,17 +11,44 @@ server {
 }
 
 server {
-    listen 443 ssl;
+    listen 443 ssl http2;
     server_name reelduct.agentrib.com;
     ssl_certificate /etc/letsencrypt/live/reelduct.agentrib.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/reelduct.agentrib.com/privkey.pem;
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
+    # Compress JS, CSS, JSON, and SVG exclusively within the Reelduct vhost
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 256;
+    gzip_types text/plain text/css application/json application/javascript text/javascript image/svg+xml;
+
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+    # Vite content-hashed static assets: zero-copy Nginx serving with 1y immutable cache
+    location ^~ /assets/ {
+        alias /opt/reelduct/web/dist/assets/;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        access_log off;
+        sendfile on;
+        tcp_nopush on;
+    }
+
+    # Internal X-Accel-Redirect target for authenticated/public media artifacts (zero-copy Range MP4)
+    location ^~ /_internal_artifacts/ {
+        internal;
+        alias /var/lib/reelduct/artifacts/;
+        sendfile on;
+        tcp_nopush on;
+        tcp_nodelay on;
+        output_buffers 2 512k;
+    }
 
     # Persistent WebSocket tunnel from Mac mini compute node
     location = /api/node/ws {
@@ -25,19 +57,31 @@ server {
         proxy_set_header Connection "upgrade";
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
-        proxy_pass http://127.0.0.1:8787;
+        proxy_pass http://reelduct_backend;
     }
 
     # Streaming artifact uploads from compute node (MP4 + poster + bundle)
     location ^~ /api/node/ {
-        client_max_body_size 300m;
+        client_max_body_size 500m;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_request_buffering off;
         proxy_read_timeout 300s;
-        proxy_pass http://127.0.0.1:8787;
+        proxy_pass http://reelduct_backend;
     }
 
-    # Real-time Server-Sent Events (SSE) for Codex / Remotion live console
+    # Streaming local source video uploads from browser (up to 500 MB)
+    location ^~ /api/studio/uploads/ {
+        client_max_body_size 500m;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_request_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+        proxy_pass http://reelduct_backend;
+    }
+
+    # Real-time Server-Sent Events (SSE) for live console
     location ~ ^/api/studio/runs/[^/]+/stream$ {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -45,13 +89,23 @@ server {
         proxy_cache off;
         chunked_transfer_encoding on;
         proxy_read_timeout 3600s;
-        proxy_pass http://127.0.0.1:8787;
+        proxy_pass http://reelduct_backend;
     }
 
-    # Main Web UI, REST API & Range MP4 playback
+    # Media routes (FastAPI enforces auth/published then delegates to /_internal_artifacts via X-Accel-Redirect)
+    location ~ ^/api/(public|studio)/media/ {
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+        proxy_pass http://reelduct_backend;
+    }
+
+    # Main Web UI & REST API
     location / {
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_read_timeout 120s;
-        proxy_pass http://127.0.0.1:8787;
+        proxy_pass http://reelduct_backend;
     }
 }

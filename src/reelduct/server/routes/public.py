@@ -1,12 +1,13 @@
 """Public read-only endpoints (6 paradigms + published showcase gallery)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import Response
 
 from reelduct import __version__
 from reelduct.core.models import ASPECT_RATIOS, QWEN3_VOICES
 from reelduct.core.paradigms import PARADIGMS
+from reelduct.server.media import build_media_response
 
 router = APIRouter(tags=["public"])
 
@@ -55,6 +56,15 @@ async def public_showcase(request: Request) -> dict[str, object]:
                             "narration": str(sc.get("narration") or ""),
                         }
                     )
+        web_path = storage.resolve_file(proj["id"], art["run_id"], "web.mp4", public=True)
+        poster_web_path = storage.resolve_file(proj["id"], art["run_id"], "poster_web.jpg", public=True)
+        video_url = f"/api/public/media/{proj['id']}/{art['run_id']}/final.mp4"
+        play_url = f"/api/public/media/{proj['id']}/{art['run_id']}/web.mp4" if web_path else video_url
+        poster_url = (
+            f"/api/public/media/{proj['id']}/{art['run_id']}/poster_web.jpg"
+            if poster_web_path
+            else (f"/api/public/media/{proj['id']}/{art['run_id']}/poster.jpg" if art.get("poster_relpath") else None)
+        )
         items.append(
             {
                 "id": proj["id"],
@@ -72,8 +82,12 @@ async def public_showcase(request: Request) -> dict[str, object]:
                 "duration_sec": art["duration_sec"],
                 "width": art["width"],
                 "height": art["height"],
-                "video_url": f"/api/public/media/{proj['id']}/{art['run_id']}/final.mp4",
-                "poster_url": f"/api/public/media/{proj['id']}/{art['run_id']}/poster.jpg" if art.get("poster_relpath") else None,
+                "file_size_bytes": art.get("file_size_bytes") or 0,
+                "web_file_size_bytes": web_path.stat().st_size if web_path else None,
+                "has_web_stream": bool(web_path),
+                "video_url": video_url,
+                "play_url": play_url,
+                "poster_url": poster_url,
                 "updated_at": proj["updated_at"],
             }
         )
@@ -86,9 +100,16 @@ async def public_showcase(request: Request) -> dict[str, object]:
 
 
 @router.get("/api/public/media/{project_id}/{run_id}/{filename}")
-async def public_media(project_id: str, run_id: str, filename: str, request: Request) -> FileResponse:
+async def public_media(
+    project_id: str,
+    run_id: str,
+    filename: str,
+    request: Request,
+    download: bool = Query(default=False),
+) -> Response:
     db = request.app.state.db
     storage = request.app.state.storage
+    cfg = request.app.state.config
     proj = db.get_project(project_id)
     if not proj or not proj["published"]:
         raise HTTPException(status_code=404, detail="Not found")
@@ -100,4 +121,12 @@ async def public_media(project_id: str, run_id: str, filename: str, request: Req
     if not path:
         raise HTTPException(status_code=404, detail="Not found")
     media_type = "video/mp4" if filename.endswith(".mp4") else "image/jpeg"
-    return FileResponse(path, media_type=media_type, filename=filename)
+    return build_media_response(
+        path,
+        artifacts_root=storage.root,
+        media_type=media_type,
+        filename=filename,
+        cache_control="public, max-age=31536000, immutable",
+        download=download,
+        accel_redirect_prefix=cfg.accel_redirect_prefix,
+    )

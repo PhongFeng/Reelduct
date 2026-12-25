@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -15,11 +15,17 @@ import {
 import type { ParadigmSpec, ShowcaseItem } from "../api";
 
 interface Props {
+  isActive?: boolean;
   paradigms: ParadigmSpec[];
   items: ShowcaseItem[];
   authenticated: boolean;
   onEnterStudio: () => void;
   onSelectParadigm: (code: string) => void;
+}
+
+function formatSizeMb(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return "";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function cleanSummary(raw: string): string {
@@ -75,7 +81,8 @@ const WORKFLOW_STEPS = [
   },
 ];
 
-export const ShowcaseGallery: React.FC<Props> = ({
+export const ShowcaseGallery: React.FC<Props> = React.memo(({
+  isActive = true,
   paradigms,
   items,
   authenticated,
@@ -83,9 +90,40 @@ export const ShowcaseGallery: React.FC<Props> = ({
   onSelectParadigm,
 }) => {
   const [activeVideo, setActiveVideo] = useState<ShowcaseItem | null>(null);
+  const [videoQuality, setVideoQuality] = useState<"web" | "original">("web");
+  const modalVideoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingResumeRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const [ratioFilter, setRatioFilter] = useState<string>("all");
   const [showScriptInModal, setShowScriptInModal] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isActive && modalVideoRef.current && !modalVideoRef.current.paused) {
+      modalVideoRef.current.pause();
+    }
+  }, [isActive]);
+
+  const openVideoModal = (item: ShowcaseItem) => {
+    setShowScriptInModal(false);
+    setVideoQuality("web");
+    pendingResumeRef.current = null;
+    setActiveVideo(item);
+  };
+
+  const handleToggleQuality = (next: "web" | "original") => {
+    if (next === videoQuality) return;
+    const v = modalVideoRef.current;
+    if (v) {
+      pendingResumeRef.current = { time: v.currentTime || 0, shouldPlay: !v.paused };
+    }
+    setVideoQuality(next);
+  };
+
+  const activeModalSrc = activeVideo
+    ? videoQuality === "original" || !activeVideo.has_web_stream
+      ? activeVideo.video_url
+      : activeVideo.play_url || activeVideo.video_url
+    : "";
 
   // Deep-link support: /?video=<project_id> opens the showcase video directly
   useEffect(() => {
@@ -156,22 +194,18 @@ export const ShowcaseGallery: React.FC<Props> = ({
                 className="featured-reel"
                 role="button"
                 tabIndex={0}
-                onClick={() => {
-                  setShowScriptInModal(false);
-                  setActiveVideo(featured);
-                }}
+                onClick={() => openVideoModal(featured)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
-                    setShowScriptInModal(false);
-                    setActiveVideo(featured);
+                    openVideoModal(featured);
                   }
                 }}
               >
                 <div className="featured-media">
                   {featured.poster_url ? (
-                    <img src={featured.poster_url} alt={featured.title} />
+                    <img src={featured.poster_url} alt={featured.title} decoding="async" />
                   ) : (
-                    <video src={featured.video_url} muted preload="metadata" />
+                    <video src={featured.play_url || featured.video_url} muted preload="none" />
                   )}
                   <div className="play-overlay">
                     <span className="play-circle">
@@ -245,16 +279,13 @@ export const ShowcaseGallery: React.FC<Props> = ({
                 <article
                   key={item.id}
                   className="video-card"
-                  onClick={() => {
-                    setShowScriptInModal(false);
-                    setActiveVideo(item);
-                  }}
+                  onClick={() => openVideoModal(item)}
                 >
                   <div className="video-thumb">
                     {item.poster_url ? (
-                      <img src={item.poster_url} alt={item.title} loading="lazy" />
+                      <img src={item.poster_url} alt={item.title} loading="lazy" decoding="async" />
                     ) : (
-                      <video src={item.video_url} muted preload="metadata" />
+                      <video src={item.play_url || item.video_url} muted preload="none" />
                     )}
                     <div className="play-overlay">
                       <span className="play-circle play-circle-sm">
@@ -421,13 +452,51 @@ export const ShowcaseGallery: React.FC<Props> = ({
             </div>
 
             <video
-              src={activeVideo.video_url}
+              ref={modalVideoRef}
+              key={activeModalSrc}
+              src={activeModalSrc}
               poster={activeVideo.poster_url || undefined}
               controls
               autoPlay
+              preload="auto"
               playsInline
+              onLoadedMetadata={() => {
+                const pending = pendingResumeRef.current;
+                const v = modalVideoRef.current;
+                if (pending && v) {
+                  pendingResumeRef.current = null;
+                  if (pending.time > 0 && pending.time < (v.duration || Infinity)) {
+                    v.currentTime = pending.time;
+                  }
+                  if (pending.shouldPlay) {
+                    void v.play().catch(() => {});
+                  }
+                }
+              }}
               style={{ width: "100%", maxHeight: "62vh", borderRadius: 10, background: "#000" }}
             />
+
+            {activeVideo.has_web_stream && (
+              <div className="player-quality-bar">
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>播放画质：</span>
+                <div className="quality-toggle">
+                  <button
+                    type="button"
+                    className={`quality-pill ${videoQuality === "web" ? "active" : ""}`}
+                    onClick={() => handleToggleQuality("web")}
+                  >
+                    流畅 720p{activeVideo.web_file_size_bytes ? ` (${formatSizeMb(activeVideo.web_file_size_bytes)})` : ""}
+                  </button>
+                  <button
+                    type="button"
+                    className={`quality-pill ${videoQuality === "original" ? "active" : ""}`}
+                    onClick={() => handleToggleQuality("original")}
+                  >
+                    原画{activeVideo.file_size_bytes ? ` (${formatSizeMb(activeVideo.file_size_bytes)})` : ""}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {activeVideo.summary && (
               <div style={{ fontSize: 13.5, color: "var(--text)", lineHeight: 1.6 }}>
@@ -469,4 +538,4 @@ export const ShowcaseGallery: React.FC<Props> = ({
       )}
     </div>
   );
-};
+});

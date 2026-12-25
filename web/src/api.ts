@@ -223,8 +223,11 @@ export interface Artifact {
   width: number;
   height: number;
   file_size_bytes: number;
+  web_file_size_bytes?: number | null;
+  has_web_stream?: boolean;
   created_at: string;
   video_url: string;
+  play_url?: string;
   poster_url: string | null;
   qc_url: string | null;
   storyboard_url: string | null;
@@ -504,7 +507,11 @@ export interface ShowcaseItem {
   duration_sec: number;
   width: number;
   height: number;
+  file_size_bytes?: number;
+  web_file_size_bytes?: number | null;
+  has_web_stream?: boolean;
   video_url: string;
+  play_url?: string;
   poster_url: string | null;
   updated_at: string;
 }
@@ -522,6 +529,7 @@ export interface ProjectDetail {
   runs: RunRecord[];
   artifacts: Artifact[];
   latest_events: RunEvent[];
+  total_events_count?: number;
   latest_storyboard: StoryboardDoc | null;
   latest_sources: Record<string, string> | null;
   latest_qc: Record<string, unknown> | null;
@@ -712,7 +720,23 @@ export const api = {
   },
   listNodes: () => apiFetch<{ nodes: ComputeNode[] }>("/api/studio/nodes"),
   listProjects: () => apiFetch<{ projects: ProjectSummary[] }>("/api/studio/projects"),
-  getProject: (id: string) => apiFetch<ProjectDetail>(`/api/studio/projects/${id}`),
+  getProject: (
+    id: string,
+    opts?: { includeSources?: boolean; eventsLimit?: number; signal?: AbortSignal }
+  ) => {
+    const sp = new URLSearchParams();
+    if (opts?.includeSources !== undefined) {
+      sp.set("include_sources", opts.includeSources ? "true" : "false");
+    }
+    if (opts?.eventsLimit !== undefined) {
+      sp.set("events_limit", String(opts.eventsLimit));
+    }
+    const qs = sp.toString();
+    return apiFetch<ProjectDetail>(`/api/studio/projects/${id}${qs ? `?${qs}` : ""}`, {
+      signal: opts?.signal,
+    });
+  },
+  fetchJsonUrl: <T,>(url: string, signal?: AbortSignal) => apiFetch<T>(url, { signal }),
   createProject: (payload: {
     title?: string;
     prompt: string;

@@ -69,10 +69,11 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
         if web_dist.is_dir():
             candidate = (web_dist / full_path).resolve()
             if full_path and web_dist in candidate.parents and candidate.is_file():
-                return FileResponse(candidate)
+                cc = "public, max-age=31536000, immutable" if full_path.startswith("assets/") else "public, max-age=3600"
+                return FileResponse(candidate, headers={"Cache-Control": cc})
             index_file = web_dist / "index.html"
             if index_file.is_file():
-                return FileResponse(index_file)
+                return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
         return HTMLResponse(
             "<h1>Reelduct Control Plane</h1><p>Frontend bundle not built yet. Run <code>pnpm --dir web build</code>.</p>",
             status_code=200,

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Boxes,
   Check,
@@ -52,6 +52,7 @@ import {
 import { LiveEventStream } from "./LiveEventStream";
 
 interface Props {
+  isActive?: boolean;
   selectedParadigm: string;
   onSelectParadigm: (code: string) => void;
   projects: ProjectSummary[];
@@ -67,6 +68,11 @@ interface Props {
   onRefreshAssets: () => Promise<void>;
   onOpenNodeDrawer: () => void;
   onRefreshProjects: () => Promise<void>;
+}
+
+function formatSizeMb(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return "";
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 const PROGRAMMATIC_STARTERS = [
@@ -326,9 +332,10 @@ const NATIVE_AUDIO_LABELS: Record<string, string> = {
   silent: "无声画面",
 };
 
-export const StudioWorkspace: React.FC<Props> = ({
+export const StudioWorkspace: React.FC<Props> = React.memo(({
+  isActive = true,
   selectedParadigm,
-  onSelectParadigm,
+  onSelectParadigm: _onSelectParadigm,
   projects,
   voices,
   aspectRatios,
@@ -353,6 +360,16 @@ export const StudioWorkspace: React.FC<Props> = ({
     return first?.id ?? null;
   });
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
+  const [loadingSources, setLoadingSources] = useState(false);
+  const [videoQuality, setVideoQuality] = useState<"web" | "original">("web");
+  const [qualitySwitching, setQualitySwitching] = useState(false);
+
+  const detailCacheRef = useRef<Map<string, { detail: ProjectDetail; updatedAt: string }>>(new Map());
+  const lastSelectedByParadigmRef = useRef<Record<string, string | null>>({});
+  const loadSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pendingResumeRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const [liveEvents, setLiveEvents] = useState<RunEvent[]>([]);
   const [prompt, setPrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "3:4">("16:9");
@@ -553,7 +570,117 @@ export const StudioWorkspace: React.FC<Props> = ({
     onConsumePendingAsset?.();
   }, [pendingAssetToUse, onConsumePendingAsset]);
 
-  // Keep left-rail selection strictly isolated to the currently active paradigm
+  // Pause studio player whenever view becomes hidden (switching to Assets or Showcase)
+  useEffect(() => {
+    if (!isActive && videoRef.current && !videoRef.current.paused) {
+      videoRef.current.pause();
+    }
+  }, [isActive]);
+
+  const applyProjectDetail = useCallback((data: ProjectDetail) => {
+    setDetail(data);
+    setLiveEvents(data.latest_events || []);
+    setAspectRatio(data.project.aspect_ratio);
+    setVoice(data.project.voice);
+    if (data.project.voice_instruct) setVoiceInstruct(data.project.voice_instruct);
+    if (data.project.paradigm === "native_multimodal") {
+      setQoderModel(data.project.model || "Qwen4-Max");
+      if (data.project.video_provider) setVideoProvider(data.project.video_provider);
+      if (data.project.video_model) setVideoModel(data.project.video_model);
+      if (data.project.video_resolution) setVideoResolution(data.project.video_resolution);
+      if (data.project.native_audio_mode) setNativeAudioMode(data.project.native_audio_mode);
+    } else if (data.project.paradigm === "agent_orchestration") {
+      setCliBackend(data.project.cli_backend || "codex");
+      setModel(data.project.model || "");
+      if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
+      if (data.project.blender_style) setBlenderStyle(data.project.blender_style);
+      if (data.project.concept_image_source) setConceptImageSource(data.project.concept_image_source);
+      if (data.project.image_model) setImageModel(data.project.image_model);
+      if (data.project.blender_render_engine) setBlenderRenderEngine(data.project.blender_render_engine);
+      if (data.project.blender_quality) setBlenderQuality(data.project.blender_quality);
+      if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
+      if (data.project.fps) setBlenderFps(data.project.fps);
+      setReferenceAssetIds(
+        Array.isArray(data.project.reference_asset_ids) ? data.project.reference_asset_ids : []
+      );
+    } else if (data.project.paradigm === "video_editing") {
+      setCliBackend(data.project.cli_backend || "codex");
+      setModel(data.project.model || "");
+      if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
+      setSourceUrl(data.project.source_url || "");
+      setSourceUploadId(data.project.source_upload_id || "");
+      setSourceFilename(data.project.source_filename || "");
+      setSourceMode(data.project.source_upload_id ? "upload" : "url");
+      setDownloaderPlugin(data.project.downloader_plugin || "auto");
+      if (data.project.edit_goal_preset) setEditGoalPreset(data.project.edit_goal_preset);
+      if (data.project.color_grade_preset) setColorGradePreset(data.project.color_grade_preset);
+      setEnableDenoise(Boolean(data.project.enable_denoise));
+      setEnableStabilize(Boolean(data.project.enable_stabilize));
+      setAutoRemoveSilence(Boolean(data.project.auto_remove_silence));
+      if (data.project.edit_audio_mode) setEditAudioMode(data.project.edit_audio_mode);
+      if (data.project.subtitle_style) setSubtitleStyle(data.project.subtitle_style);
+    } else if (data.project.paradigm === "digital_human") {
+      setCliBackend(data.project.cli_backend || "codex");
+      setModel(data.project.model || "");
+      if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
+      const safeType = data.project.avatar_type === "custom_upload" ? "custom_upload" : "vrm_virtual";
+      setAvatarType(safeType);
+      setAvatarId(
+        data.project.avatar_id && !data.project.avatar_id.startsWith("mpfb_")
+          ? data.project.avatar_id
+          : "vroid_sakura"
+      );
+      setAvatarUploadId(data.project.avatar_upload_id || "");
+      setAvatarUploadFilename(data.project.avatar_upload_filename || "");
+      if (data.project.avatar_gender) setAvatarGender(data.project.avatar_gender);
+      setAvatarOutfit(data.project.avatar_outfit || "smart_casual");
+      if (data.project.dh_scene_template) setDhSceneTemplate(data.project.dh_scene_template);
+      setDhScenePrompt(data.project.dh_scene_prompt || "");
+      if (data.project.dh_framing) setDhFraming(data.project.dh_framing);
+      if (data.project.dh_render_engine) setDhRenderEngine(data.project.dh_render_engine);
+      if (data.project.dh_quality) setDhQuality(data.project.dh_quality);
+      if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
+      if (data.project.fps) setDhFps(data.project.fps);
+      if (data.project.dh_speech_speed) setDhSpeechSpeed(data.project.dh_speech_speed);
+      setDhMode(data.project.dh_mode === "dance" ? "dance" : "speech");
+      setDanceMotionId(data.project.dance_motion_id || "");
+      if (data.project.dance_stage_template) setDanceStageTemplate(data.project.dance_stage_template);
+      if (data.project.dance_camera_mode) setDanceCameraMode(data.project.dance_camera_mode);
+      setDanceEnablePhysics(data.project.dance_enable_physics !== false);
+      setDanceBgmUploadId(data.project.dance_bgm_upload_id || "");
+      setDanceBgmFilename(data.project.dance_bgm_filename || "");
+      if (data.project.dance_max_duration_sec) setDanceMaxDurationSec(data.project.dance_max_duration_sec);
+    } else {
+      if (data.project.cli_backend === "codex" || data.project.cli_backend === "antigravity") {
+        setCliBackend(data.project.cli_backend);
+      }
+      setModel(data.project.model || "");
+      if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
+    }
+    setSelectedArtifactId((prev) =>
+      data.artifacts.some((a) => a.id === prev) ? prev : data.artifacts[0]?.id ?? null
+    );
+    if (data.latest_sources) {
+      const files = Object.keys(data.latest_sources);
+      setSelectedCodeFile((prev) => (files.includes(prev) ? prev : files[0] || ""));
+    }
+    setDraftDoc(data.latest_storyboard ? JSON.parse(JSON.stringify(data.latest_storyboard)) : null);
+    setEditingScript(false);
+    setFollowupMode(
+      data.artifacts.length > 0 &&
+        (data.project.paradigm === "programmatic_code" ||
+          data.project.paradigm === "agent_orchestration" ||
+          data.project.paradigm === "video_editing" ||
+          data.project.paradigm === "digital_human")
+        ? "render"
+        : "script"
+    );
+    if (data.project.status === "script_review") {
+      setInspectorTab("storyboard");
+    }
+  }, []);
+
+  // Keep left-rail selection strictly isolated per paradigm, with instant per-paradigm memory
   useEffect(() => {
     if (
       selectedParadigm !== "programmatic_code" &&
@@ -566,134 +693,97 @@ export const StudioWorkspace: React.FC<Props> = ({
     }
     const belongs = selectedId ? filteredProjects.some((p) => p.id === selectedId) : false;
     if (!belongs) {
-      setSelectedId(filteredProjects[0]?.id ?? null);
-      setDetail(null);
-      setLiveEvents([]);
-      setDraftDoc(null);
-      setEditingScript(false);
+      if (videoRef.current && !videoRef.current.paused) {
+        videoRef.current.pause();
+      }
+      const remembered = lastSelectedByParadigmRef.current[selectedParadigm];
+      const nextId =
+        remembered && filteredProjects.some((p) => p.id === remembered)
+          ? remembered
+          : filteredProjects[0]?.id ?? null;
+      setSelectedId(nextId);
       setError("");
-    }
-  }, [selectedParadigm, projects]);
-
-  const loadDetail = async (pid: string) => {
-    try {
-      const data = await api.getProject(pid);
-      setDetail(data);
-      const cachedProj = projects.find((p) => p.id === pid);
-      if (cachedProj && cachedProj.status !== data.project.status) {
-        void onRefreshProjects();
-      }
-      setLiveEvents(data.latest_events || []);
-      setAspectRatio(data.project.aspect_ratio);
-      setVoice(data.project.voice);
-      if (data.project.voice_instruct) setVoiceInstruct(data.project.voice_instruct);
-      if (data.project.paradigm === "native_multimodal") {
-        setQoderModel(data.project.model || "Qwen4-Max");
-        if (data.project.video_provider) setVideoProvider(data.project.video_provider);
-        if (data.project.video_model) setVideoModel(data.project.video_model);
-        if (data.project.video_resolution) setVideoResolution(data.project.video_resolution);
-        if (data.project.native_audio_mode) setNativeAudioMode(data.project.native_audio_mode);
-      } else if (data.project.paradigm === "agent_orchestration") {
-        setCliBackend(data.project.cli_backend || "codex");
-        setModel(data.project.model || "");
-        if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
-        if (data.project.blender_style) setBlenderStyle(data.project.blender_style);
-        if (data.project.concept_image_source) setConceptImageSource(data.project.concept_image_source);
-        if (data.project.image_model) setImageModel(data.project.image_model);
-        if (data.project.blender_render_engine) setBlenderRenderEngine(data.project.blender_render_engine);
-        if (data.project.blender_quality) setBlenderQuality(data.project.blender_quality);
-        if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
-        if (data.project.fps) setBlenderFps(data.project.fps);
-        setReferenceAssetIds(
-          Array.isArray(data.project.reference_asset_ids) ? data.project.reference_asset_ids : []
-        );
-      } else if (data.project.paradigm === "video_editing") {
-        setCliBackend(data.project.cli_backend || "codex");
-        setModel(data.project.model || "");
-        if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
-        setSourceUrl(data.project.source_url || "");
-        setSourceUploadId(data.project.source_upload_id || "");
-        setSourceFilename(data.project.source_filename || "");
-        setSourceMode(data.project.source_upload_id ? "upload" : "url");
-        setDownloaderPlugin(data.project.downloader_plugin || "auto");
-        if (data.project.edit_goal_preset) setEditGoalPreset(data.project.edit_goal_preset);
-        if (data.project.color_grade_preset) setColorGradePreset(data.project.color_grade_preset);
-        setEnableDenoise(Boolean(data.project.enable_denoise));
-        setEnableStabilize(Boolean(data.project.enable_stabilize));
-        setAutoRemoveSilence(Boolean(data.project.auto_remove_silence));
-        if (data.project.edit_audio_mode) setEditAudioMode(data.project.edit_audio_mode);
-        if (data.project.subtitle_style) setSubtitleStyle(data.project.subtitle_style);
-      } else if (data.project.paradigm === "digital_human") {
-        setCliBackend(data.project.cli_backend || "codex");
-        setModel(data.project.model || "");
-        if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
-        const safeType = data.project.avatar_type === "custom_upload" ? "custom_upload" : "vrm_virtual";
-        setAvatarType(safeType);
-        setAvatarId(
-          data.project.avatar_id && !data.project.avatar_id.startsWith("mpfb_")
-            ? data.project.avatar_id
-            : "vroid_sakura"
-        );
-        setAvatarUploadId(data.project.avatar_upload_id || "");
-        setAvatarUploadFilename(data.project.avatar_upload_filename || "");
-        if (data.project.avatar_gender) setAvatarGender(data.project.avatar_gender);
-        setAvatarOutfit(data.project.avatar_outfit || "smart_casual");
-        if (data.project.dh_scene_template) setDhSceneTemplate(data.project.dh_scene_template);
-        setDhScenePrompt(data.project.dh_scene_prompt || "");
-        if (data.project.dh_framing) setDhFraming(data.project.dh_framing);
-        if (data.project.dh_render_engine) setDhRenderEngine(data.project.dh_render_engine);
-        if (data.project.dh_quality) setDhQuality(data.project.dh_quality);
-        if (typeof data.project.enable_subtitles === "boolean") setEnableSubtitles(data.project.enable_subtitles);
-        if (data.project.fps) setDhFps(data.project.fps);
-        if (data.project.dh_speech_speed) setDhSpeechSpeed(data.project.dh_speech_speed);
-        setDhMode(data.project.dh_mode === "dance" ? "dance" : "speech");
-        setDanceMotionId(data.project.dance_motion_id || "");
-        if (data.project.dance_stage_template) setDanceStageTemplate(data.project.dance_stage_template);
-        if (data.project.dance_camera_mode) setDanceCameraMode(data.project.dance_camera_mode);
-        setDanceEnablePhysics(data.project.dance_enable_physics !== false);
-        setDanceBgmUploadId(data.project.dance_bgm_upload_id || "");
-        setDanceBgmFilename(data.project.dance_bgm_filename || "");
-        if (data.project.dance_max_duration_sec) setDanceMaxDurationSec(data.project.dance_max_duration_sec);
+      if (!nextId) {
+        abortRef.current?.abort();
+        setDetail(null);
+        setLiveEvents([]);
+        setDraftDoc(null);
+        setEditingScript(false);
       } else {
-        if (data.project.cli_backend === "codex" || data.project.cli_backend === "antigravity") {
-          setCliBackend(data.project.cli_backend);
+        const cached = detailCacheRef.current.get(nextId);
+        if (cached) {
+          applyProjectDetail(cached.detail);
+        } else {
+          setDetail(null);
+          setLiveEvents([]);
+          setDraftDoc(null);
+          setEditingScript(false);
         }
-        setModel(data.project.model || "");
-        if (data.project.reasoning_effort) setReasoningEffort(data.project.reasoning_effort);
       }
-      if (data.project.paradigm !== selectedParadigm) {
-        onSelectParadigm(data.project.paradigm);
-      }
-      setSelectedArtifactId((prev) =>
-        data.artifacts.some((a) => a.id === prev) ? prev : data.artifacts[0]?.id ?? null
-      );
-      if (data.latest_sources) {
-        const files = Object.keys(data.latest_sources);
-        setSelectedCodeFile((prev) => (files.includes(prev) ? prev : files[0] || ""));
-      }
-      setDraftDoc(data.latest_storyboard ? JSON.parse(JSON.stringify(data.latest_storyboard)) : null);
-      setEditingScript(false);
-      setFollowupMode(
-        data.artifacts.length > 0 &&
-          (data.project.paradigm === "programmatic_code" ||
-            data.project.paradigm === "agent_orchestration" ||
-            data.project.paradigm === "video_editing" ||
-            data.project.paradigm === "digital_human")
-          ? "render"
-          : "script"
-      );
-      if (data.project.status === "script_review") {
-        setInspectorTab("storyboard");
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载项目失败");
+    } else if (selectedId) {
+      lastSelectedByParadigmRef.current[selectedParadigm] = selectedId;
     }
-  };
+  }, [selectedParadigm, filteredProjects, selectedId, applyProjectDetail]);
+
+  const loadDetail = useCallback(
+    async (pid: string, opts?: { force?: boolean }) => {
+      const cachedProj = projects.find((p) => p.id === pid);
+      const cachedEntry = detailCacheRef.current.get(pid);
+      const isFreshCache =
+        !opts?.force &&
+        cachedEntry &&
+        cachedProj &&
+        cachedEntry.updatedAt === cachedProj.updated_at &&
+        cachedEntry.detail.project.status !== "queued" &&
+        cachedEntry.detail.project.status !== "running";
+
+      if (cachedEntry) {
+        applyProjectDetail(cachedEntry.detail);
+      }
+      if (isFreshCache) {
+        return;
+      }
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const seq = ++loadSeqRef.current;
+
+      try {
+        const data = await api.getProject(pid, {
+          includeSources: false,
+          eventsLimit: 120,
+          signal: controller.signal,
+        });
+        if (seq !== loadSeqRef.current) return;
+        const prevSources =
+          cachedEntry && cachedEntry.detail.artifacts[0]?.id === data.artifacts[0]?.id
+            ? cachedEntry.detail.latest_sources
+            : null;
+        const merged: ProjectDetail = {
+          ...data,
+          latest_sources: data.latest_sources ?? prevSources,
+        };
+        detailCacheRef.current.set(pid, { detail: merged, updatedAt: merged.project.updated_at });
+        applyProjectDetail(merged);
+        if (cachedProj && cachedProj.status !== merged.project.status) {
+          void onRefreshProjects();
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        if (seq !== loadSeqRef.current) return;
+        setError(err instanceof Error ? err.message : "加载项目失败");
+      }
+    },
+    [projects, applyProjectDetail, onRefreshProjects]
+  );
 
   useEffect(() => {
     if (selectedId) {
+      lastSelectedByParadigmRef.current[selectedParadigm] = selectedId;
       void loadDetail(selectedId);
     } else {
+      abortRef.current?.abort();
       setDetail(null);
       setLiveEvents([]);
       setDraftDoc(null);
@@ -738,7 +828,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     es.addEventListener("done", () => {
       es.close();
       if (selectedId) {
-        void loadDetail(selectedId);
+        void loadDetail(selectedId, { force: true });
       }
       void onRefreshProjects();
     });
@@ -752,6 +842,65 @@ export const StudioWorkspace: React.FC<Props> = ({
     if (!detail?.artifacts?.length) return null;
     return detail.artifacts.find((a) => a.id === selectedArtifactId) || detail.artifacts[0];
   }, [detail, selectedArtifactId]);
+
+  useEffect(() => {
+    setVideoQuality("web");
+    setQualitySwitching(false);
+    pendingResumeRef.current = null;
+  }, [selectedArtifact?.id]);
+
+  // Lazy-load source_bundle.json only when the user opens the Code/Manifest inspector tab
+  useEffect(() => {
+    if (inspectorTab !== "code" || !detail || detail.latest_sources || !selectedArtifact?.source_url) {
+      return;
+    }
+    const controller = new AbortController();
+    const targetProjectId = detail.project.id;
+    const sourceUrl = selectedArtifact.source_url;
+    setLoadingSources(true);
+    void api
+      .fetchJsonUrl<Record<string, string>>(sourceUrl, controller.signal)
+      .then((sources) => {
+        if (controller.signal.aborted) return;
+        const files = Object.keys(sources || {});
+        setSelectedCodeFile((prev) => (files.includes(prev) ? prev : files[0] || ""));
+        setDetail((prev) => {
+          if (!prev || prev.project.id !== targetProjectId) return prev;
+          const next = { ...prev, latest_sources: sources };
+          detailCacheRef.current.set(targetProjectId, {
+            detail: next,
+            updatedAt: next.project.updated_at,
+          });
+          return next;
+        });
+      })
+      .catch(() => {
+        // ignore transient or aborted lazy source fetch
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingSources(false);
+      });
+    return () => {
+      controller.abort();
+      setLoadingSources(false);
+    };
+  }, [inspectorTab, detail?.project.id, detail?.latest_sources, selectedArtifact?.source_url]);
+
+  const activePlayerSrc = selectedArtifact
+    ? videoQuality === "original" || !selectedArtifact.has_web_stream
+      ? selectedArtifact.video_url
+      : selectedArtifact.play_url || selectedArtifact.video_url
+    : "";
+
+  const handleToggleQuality = (next: "web" | "original") => {
+    if (next === videoQuality) return;
+    const v = videoRef.current;
+    if (v) {
+      pendingResumeRef.current = { time: v.currentTime || 0, shouldPlay: !v.paused };
+    }
+    setQualitySwitching(true);
+    setVideoQuality(next);
+  };
 
   const selectedVoiceObj = voices.find((v) => v.id === voice);
 
@@ -947,7 +1096,7 @@ export const StudioWorkspace: React.FC<Props> = ({
           options,
         });
         setPrompt("");
-        await loadDetail(selectedId);
+        await loadDetail(selectedId, { force: true });
         await onRefreshProjects();
       }
     } catch (err) {
@@ -964,7 +1113,7 @@ export const StudioWorkspace: React.FC<Props> = ({
     try {
       await api.saveScript(detail.project.id, draftDoc);
       setEditingScript(false);
-      await loadDetail(detail.project.id);
+      await loadDetail(detail.project.id, { force: true });
       await onRefreshProjects();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存脚本失败");
@@ -996,7 +1145,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         options: buildOptions(),
       });
       setEditingScript(false);
-      await loadDetail(detail.project.id);
+      await loadDetail(detail.project.id, { force: true });
       await onRefreshProjects();
       setMobilePane("chat");
     } catch (err) {
@@ -1101,7 +1250,7 @@ export const StudioWorkspace: React.FC<Props> = ({
         published: publishState,
       });
       setShowPublishModal(false);
-      await loadDetail(detail.project.id);
+      await loadDetail(detail.project.id, { force: true });
       await onRefreshProjects();
     } finally {
       setPubSaving(false);
@@ -1111,13 +1260,14 @@ export const StudioWorkspace: React.FC<Props> = ({
   const handleDeleteProject = async (pid: string) => {
     if (!window.confirm("确定删除此项目及全部成片版本吗？")) return;
     await api.deleteProject(pid);
+    detailCacheRef.current.delete(pid);
     if (selectedId === pid) setSelectedId(null);
     await onRefreshProjects();
   };
 
   const handleCancelRun = async (runId: string) => {
     await api.cancelRun(runId);
-    if (selectedId) await loadDetail(selectedId);
+    if (selectedId) await loadDetail(selectedId, { force: true });
     await onRefreshProjects();
   };
 
@@ -1920,7 +2070,7 @@ export const StudioWorkspace: React.FC<Props> = ({
                 <a
                   className="btn"
                   style={{ padding: "5px 10px", fontSize: 12, textDecoration: "none" }}
-                  href={selectedArtifact.video_url}
+                  href={`${selectedArtifact.video_url}?download=1`}
                   download={`${detail.project.id}-v${selectedArtifact.version}.mp4`}
                 >
                   <Download size={13} />
@@ -1934,12 +2084,57 @@ export const StudioWorkspace: React.FC<Props> = ({
             {selectedArtifact && (
               <div className="player-wrap">
                 <video
-                  key={selectedArtifact.video_url}
-                  src={selectedArtifact.video_url}
+                  ref={videoRef}
+                  key={activePlayerSrc}
+                  src={activePlayerSrc}
                   poster={selectedArtifact.poster_url || undefined}
+                  preload={qualitySwitching ? "auto" : "none"}
                   controls
                   playsInline
+                  onLoadedMetadata={() => {
+                    const pending = pendingResumeRef.current;
+                    const v = videoRef.current;
+                    if (pending && v) {
+                      pendingResumeRef.current = null;
+                      setQualitySwitching(false);
+                      if (pending.time > 0 && pending.time < (v.duration || Infinity)) {
+                        v.currentTime = pending.time;
+                      }
+                      if (pending.shouldPlay) {
+                        void v.play().catch(() => {});
+                      }
+                    }
+                  }}
                 />
+                {selectedArtifact.has_web_stream && (
+                  <div className="player-quality-bar">
+                    <span>
+                      {selectedArtifact.width}×{selectedArtifact.height} · 点击播放即时缓冲
+                    </span>
+                    <div className="quality-toggle">
+                      <button
+                        type="button"
+                        className={`quality-pill ${videoQuality === "web" ? "active" : ""}`}
+                        onClick={() => handleToggleQuality("web")}
+                      >
+                        流畅 720p
+                        {selectedArtifact.web_file_size_bytes
+                          ? ` (${formatSizeMb(selectedArtifact.web_file_size_bytes)})`
+                          : ""}
+                      </button>
+                      <button
+                        type="button"
+                        className={`quality-pill ${videoQuality === "original" ? "active" : ""}`}
+                        onClick={() => handleToggleQuality("original")}
+                      >
+                        原画
+                        {selectedArtifact.file_size_bytes
+                          ? ` (${formatSizeMb(selectedArtifact.file_size_bytes)})`
+                          : ""}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2610,7 +2805,12 @@ export const StudioWorkspace: React.FC<Props> = ({
                 </div>
               )
             ) : inspectorTab === "code" ? (
-              detail.latest_sources && Object.keys(detail.latest_sources).length > 0 ? (
+              loadingSources ? (
+                <div className="empty-state" style={{ padding: 20 }}>
+                  <Loader2 size={18} className="spin" style={{ marginBottom: 6 }} />
+                  <div>正在按需加载工程源码...</div>
+                </div>
+              ) : detail.latest_sources && Object.keys(detail.latest_sources).length > 0 ? (
                 <div>
                   <div style={{ marginBottom: 8 }}>
                     <select
@@ -4074,4 +4274,4 @@ export const StudioWorkspace: React.FC<Props> = ({
       )}
     </div>
   );
-};
+});

@@ -40,7 +40,7 @@ function formatBackendLabel(cliBackend?: string): string {
   return "Codex CLI";
 }
 
-export const LiveEventStream: React.FC<Props> = ({ run, events, onCancel }) => {
+export const LiveEventStream: React.FC<Props> = React.memo(({ run, events, onCancel }) => {
   const listRef = useRef<HTMLDivElement | null>(null);
   const active = run.status === "queued" || run.status === "running";
   const pct = Math.max(2, Math.min(100, Math.round((run.progress || 0) * 100)));
@@ -102,4 +102,4 @@ export const LiveEventStream: React.FC<Props> = ({ run, events, onCancel }) => {
       </div>
     </div>
   );
-};
+});

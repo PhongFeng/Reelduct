@@ -121,6 +121,21 @@ def _cmd_digital_human_mcp(args: argparse.Namespace) -> int:
     )
 
 
+def _cmd_optimize_media(args: argparse.Namespace) -> int:
+    import json
+
+    from reelduct.server.config import ServerConfig
+    from reelduct.server.media import optimize_all_artifacts
+
+    overrides: dict[str, object] = {}
+    if args.data_dir:
+        overrides["data_dir"] = args.data_dir
+    cfg = ServerConfig.from_env(overrides)
+    results = optimize_all_artifacts(cfg.artifacts_dir, force=args.force)
+    print(json.dumps({"count": len(results), "results": results}, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cmd_auth_hash(args: argparse.Namespace) -> int:
     password = args.password or getpass.getpass(f"Password for {args.user}: ")
     if not password:
@@ -185,6 +200,11 @@ def main(argv: list[str] | None = None) -> int:
     p_dhmcp.add_argument("--workspace", required=True, help="Project workspace directory")
     p_dhmcp.add_argument("--socket", default=None, help="Path to Blender headless worker Unix domain socket")
     p_dhmcp.set_defaults(func=_cmd_digital_human_mcp)
+
+    p_opt = sub.add_parser("optimize-media", help="Generate web.mp4 streaming renditions and poster_web.jpg for existing artifacts")
+    p_opt.add_argument("--data-dir", default=None)
+    p_opt.add_argument("--force", action="store_true", help="Regenerate web renditions even if already present")
+    p_opt.set_defaults(func=_cmd_optimize_media)
 
     p_auth = sub.add_parser("auth-hash", help="Generate scrypt password hash, session secret, and node token")
     p_auth.add_argument("--user", default="admin")

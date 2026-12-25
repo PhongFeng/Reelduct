@@ -6,11 +6,12 @@ import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from reelduct.core.models import AssetCategory, AssetImageSource, ImageModel
 from reelduct.server.db import new_id
+from reelduct.server.media import build_media_response
 
 router = APIRouter(prefix="/api/studio/assets", tags=["assets"])
 
@@ -101,15 +102,20 @@ async def get_asset_thumb(
     asset_id: str,
     request: Request,
     _: str = Depends(require_operator_dep),
-) -> FileResponse:
+) -> Response:
     storage = request.app.state.storage
+    cfg = request.app.state.config
     thumb_path = storage.resolve_asset_thumb(asset_id)
     if not thumb_path:
         raise HTTPException(status_code=404, detail="Asset thumbnail not found")
-    return FileResponse(
+    return build_media_response(
         thumb_path,
+        artifacts_root=storage.root,
         media_type="image/jpeg",
-        headers={"Cache-Control": "private, max-age=3600"},
+        filename=f"{asset_id}.jpg",
+        cache_control="private, max-age=86400",
+        download=False,
+        accel_redirect_prefix=cfg.accel_redirect_prefix,
     )
 
 
