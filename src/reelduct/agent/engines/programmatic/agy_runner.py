@@ -113,24 +113,29 @@ async def run_agy_exec(
     timeout_sec: int = 900,
 ) -> AgyResult:
     """Invoke Google Antigravity CLI (`agy`) in headless stream-json mode."""
+    clean_model = model.strip().split("\t", 1)[0].strip()
+    clean_effort = reasoning_effort.strip().lower()
     cmd = [
         agy_bin,
         "-p",
         prompt,
         "--output-format",
         "stream-json",
+        "--mode",
+        "auto",
+        "--no-server",
         "--dangerously-skip-permissions",
         "--disable-slash-commands",
     ]
     if conversation_id:
         cmd.extend(["--conversation", conversation_id])
-    if model.strip():
-        cmd.extend(["--model", model.strip()])
-    if reasoning_effort.strip():
-        cmd.extend(["--effort", reasoning_effort.strip()])
+    if clean_model:
+        cmd.extend(["--model", clean_model])
+    if clean_effort in ("none", "low", "medium", "high", "xhigh", "max"):
+        cmd.extend(["--effort", clean_effort])
 
-    model_label = model.strip() or "default"
-    effort_label = f" · effort={reasoning_effort.strip()}" if reasoning_effort.strip() else ""
+    model_label = clean_model or "default"
+    effort_label = f" · effort={clean_effort}" if clean_effort else ""
     await emit(
         "codex",
         "status",

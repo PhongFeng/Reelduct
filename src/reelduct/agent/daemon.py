@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import socket
 import ssl
@@ -238,12 +239,15 @@ class ReelductAgentDaemon:
                             cleaned = s.lstrip("*•- ").strip()
                             if not cleaned:
                                 continue
-                            parts = cleaned.split("  ", 1)
+                            parts = re.split(r"\t+|\s{2,}", cleaned, maxsplit=1)
                             mid = parts[0].strip()
+                            mlabel = parts[1].strip() if len(parts) > 1 and parts[1].strip() else mid
                             if mid and len(mid) < 64 and not any(x.id == mid for x in agy_models):
-                                agy_models.append(CliModelOption(id=mid, label=mid))
+                                agy_models.append(CliModelOption(id=mid, label=mlabel))
                                 if not agy_default_model and ("*" in s or "(default)" in s.lower()):
                                     agy_default_model = mid
+                        if not agy_default_model and agy_models:
+                            agy_default_model = agy_models[0].id
                 except Exception:
                     pass
             if not agy_models:

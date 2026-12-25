@@ -550,6 +550,8 @@ async def _run_agy_orchestrator(
 ) -> OrchestratorCliResult:
     # Stage workspace-isolated native Antigravity plugin (`.agents/plugins/reelduct_mcp/`) instead of invalid `--settings mcpServers`
     write_agy_mcp_plugin(workspace, mcp_spec)
+    clean_model = model.strip().split("\t", 1)[0].strip()
+    clean_effort = reasoning_effort.strip().lower()
     cmd = [
         agy_bin,
         "-p",
@@ -564,18 +566,18 @@ async def _run_agy_orchestrator(
     ]
     if conversation_id:
         cmd.extend(["--conversation", conversation_id])
-    if model.strip():
-        cmd.extend(["--model", model.strip()])
-    if reasoning_effort.strip():
-        cmd.extend(["--effort", reasoning_effort.strip()])
+    if clean_model:
+        cmd.extend(["--model", clean_model])
+    if clean_effort in ("none", "low", "medium", "high", "xhigh", "max"):
+        cmd.extend(["--effort", clean_effort])
 
     await emit(
         "codex",
         "status",
-        f"启动 Antigravity {role_label} ({model.strip() or 'default'})",
+        f"启动 Antigravity {role_label} ({clean_model or 'default'})",
         f"工作区: {workspace.name}" + (f" · 已挂载 {mcp_spec.name} MCP" if mcp_spec else " · 蓝图策划模式"),
         0.10,
-        {"cli_backend": "antigravity", "model": model.strip() or "default"},
+        {"cli_backend": "antigravity", "model": clean_model or "default"},
     )
 
     proc = await asyncio.create_subprocess_exec(
