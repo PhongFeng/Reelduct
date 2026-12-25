@@ -784,7 +784,15 @@ export const api = {
     ),
   updateProject: (
     projectId: string,
-    payload: { title?: string; published?: boolean; public_summary?: string; public_tag?: string }
+    payload: {
+      title?: string;
+      published?: boolean;
+      public_summary?: string;
+      public_tag?: string;
+      cli_backend?: string;
+      model?: string;
+      reasoning_effort?: string;
+    }
   ) =>
     apiFetch<{ project: ProjectSummary }>(`/api/studio/projects/${projectId}`, {
       method: "PATCH",

@@ -422,6 +422,95 @@ def _measure_hips_height_over_feet(arm: Any, bmap: dict[str, str], *, use_pose: 
     return max(0.35, hz - min_z)
 
 
+def _clamp_quaternion_swing_twist(
+    q: Quaternion,
+    *,
+    max_swing_deg: float,
+    max_twist_deg: float,
+) -> Quaternion:
+    """Decompose local PoseBone quaternion into Y-axis twist + perpendicular swing and clamp to human anatomical limits."""
+    qn = q.normalized()
+    if qn.w < 0.0:
+        qn.negate()
+    # In Blender PoseBone local space, +Y is always the bone longitudinal (head->tail) axis
+    twist = Quaternion((qn.w, 0.0, qn.y, 0.0))
+    if twist.magnitude < 1e-6:
+        twist = Quaternion((1.0, 0.0, 0.0, 0.0))
+    else:
+        twist.normalize()
+    swing = (qn @ twist.inverted()).normalized()
+
+    max_t = math.radians(max(1.0, float(max_twist_deg)))
+    if twist.angle > max_t and twist.axis.length > 1e-6:
+        twist = Quaternion(twist.axis, max_t)
+
+    max_s = math.radians(max(1.0, float(max_swing_deg)))
+    if swing.angle > max_s and swing.axis.length > 1e-6:
+        swing = Quaternion(swing.axis, max_s)
+
+    return (swing @ twist).normalized()
+
+
+def _bake_idol_dance_fingers(
+    arm_obj: Any,
+    bone_map: dict[str, str],
+    frame_start: int,
+    frame_end: int,
+    fps: int,
+    beats_sec: list[float],
+) -> int:
+    """Pose all 30 finger bones into a graceful, softly curved idol dance hand with gentle beat-synced breath.
+
+    Eliminates stiff flat mannequin paddle hands on body-only BVH/MoCap retargets!
+    """
+    finger_keys = [
+        k
+        for k in bone_map.keys()
+        if any(k.startswith(p) for p in ("l_thumb_", "l_index_", "l_middle_", "l_ring_", "l_little_", "r_thumb_", "r_index_", "r_middle_", "r_ring_", "r_little_"))
+    ]
+    if not finger_keys:
+        return 0
+
+    # Natural graceful cascade curl (index gentlest, pinky deepest) — classic idol/dancer open-grace hand
+    base_curl_deg = {
+        "index": 16.0,
+        "middle": 24.0,
+        "ring": 32.0,
+        "little": 38.0,
+    }
+    seg_scale = {1: 0.92, 2: 0.80, 3: 0.55}
+    step = max(2, fps // 4)
+    sample_frames = sorted(set(range(frame_start, frame_end + 1, step)) | {frame_start, frame_end})
+    bpm_hz = 0.5
+    if len(beats_sec) >= 2:
+        avg_gap = (beats_sec[-1] - beats_sec[0]) / float(max(1, len(beats_sec) - 1))
+        if 0.25 < avg_gap < 1.5:
+            bpm_hz = 1.0 / (avg_gap * 4.0)  # gentle phrase wave every 4 beats
+
+    for f in sample_frames:
+        t = (f - frame_start) / float(max(1, fps))
+        # Subtle graceful hand breath between softly open and lightly curled
+        wave = 0.5 + 0.5 * math.sin(2.0 * math.pi * bpm_hz * t)
+        curl_mult = 0.78 + 0.36 * wave
+        for side, sign in (("l", 1.0), ("r", -1.0)):
+            for fname, bdeg in base_curl_deg.items():
+                for seg_i in (1, 2, 3):
+                    fkey = f"{side}_{fname}_{seg_i}"
+                    bn = bone_map.get(fkey)
+                    if bn and bn in arm_obj.pose.bones:
+                        deg = sign * bdeg * seg_scale[seg_i] * curl_mult
+                        rig_adapters._set_bone_char_euler(arm_obj, bn, (0.0, deg, 0.0), f, canon_role=fkey)
+            # Soft inward thumb tuck so thumb sits naturally against palm rather than sticking straight out
+            for seg_i, t_deg in ((1, (14.0, 10.0, -18.0)), (2, (8.0, 12.0, -10.0)), (3, (4.0, 10.0, -6.0))):
+                fkey = f"{side}_thumb_{seg_i}"
+                bn = bone_map.get(fkey)
+                if bn and bn in arm_obj.pose.bones:
+                    rx, ry, rz = t_deg
+                    rot = (rx * curl_mult, sign * ry * curl_mult, sign * rz * curl_mult)
+                    rig_adapters._set_bone_char_euler(arm_obj, bn, rot, f, canon_role=fkey)
+    return len(finger_keys)
+
+
 def _discover_secondary_physics_bones(arm_obj: Any, primary_bone_names: set[str]) -> list[tuple[str, str]]:
     """Return ordered list of `(bone_name, kind)` (`hair` | `skirt` | `cloth`) for damped spring simulation."""
     found: list[tuple[str, str]] = []
@@ -815,8 +904,26 @@ def apply_dance_motion_to_avatar(
                 rest_mesh_min_z = min(mzs)
         foot_clearance = max(0.03, rest_foot_bone_z - rest_mesh_min_z)
 
+        # Detect zero-length / End-Site optical hands (e.g. Bandai Namco BVH / MediaPipe 3D BVH)
+        # where raw BVH Hand channels contain uncalibrated Maya offsets or 100°–160° optical wrist folds!
+        src_hand_endsite: dict[str, bool] = {}
+        src_hand_rel_cal: dict[str, Matrix] = {}
+        scene.frame_set(f_cal)
+        bpy.context.view_layer.update()
+        for h_role, e_role in (("left_hand", "left_elbow"), ("right_hand", "right_elbow")):
+            if h_role in shared_roles:
+                sb_h = src_arm.data.bones[src_map[h_role]]
+                is_end = (len(sb_h.children) == 0) or (float(sb_h.length) < 0.025)
+                src_hand_endsite[h_role] = is_end
+                if e_role in src_map:
+                    r_e_cal = (src_arm.matrix_world @ src_arm.pose.bones[src_map[e_role]].matrix).to_3x3().normalized()
+                    r_h_cal = (src_arm.matrix_world @ src_arm.pose.bones[src_map[h_role]].matrix).to_3x3().normalized()
+                    src_hand_rel_cal[h_role] = r_e_cal.inverted() @ r_h_cal
+
         lower_leg_motion_sum = 0.0
         min_foot_z_observed = 99.0
+        max_wrist_deg_observed = 0.0
+        prev_q: dict[str, Quaternion] = {}
 
         for idx in range(total_frames):
             sf = play_f0 + idx
@@ -828,31 +935,64 @@ def apply_dance_motion_to_avatar(
             for role in shared_roles:
                 spb = src_arm.pose.bones[src_map[role]]
                 tpb = tgt_arm.pose.bones[tgt_map[role]]
-                R_src_w = (src_arm.matrix_world @ spb.matrix).to_3x3().normalized()
-                F_src_cur_w = R_align @ (R_src_w @ C_src[role])
-                R_desired_w = F_src_cur_w @ T_tgt[role]
-                solved_tgt_w[role] = R_desired_w
-
                 p_role = tgt_parent_role[role]
                 if p_role is not None and p_role in solved_tgt_w:
-                    # Parent may have intermediate unmapped bones; propagate exact world delta from ancestor
                     R_anc_delta = solved_tgt_w[p_role] @ tgt_rest_w[p_role].inverted()
                     R_parent_cur_w = R_anc_delta @ tgt_parent_rest_w[role]
                 else:
                     R_parent_cur_w = tgt_parent_rest_w[role]
-
                 R_rest_rel = tgt_parent_rest_w[role].inverted() @ tgt_rest_w[role]
-                R_pose_local = R_rest_rel.inverted() @ (R_parent_cur_w.inverted() @ R_desired_w)
-                q = R_pose_local.to_quaternion()
-                # Continuity hemisphere check against previous frame to avoid 360° slerp pops!
-                if idx > 0 and q.dot(tpb.rotation_quaternion) < 0.0:
-                    q.negate()
+
+                if role in ("left_hand", "right_hand") and src_hand_endsite.get(role, False):
+                    # Body-only optical mocap has no hand/finger markers: extract gentle damped forearm-relative
+                    # wrist delta instead of raw broken 100°–160° End-Site orientation!
+                    e_role = "left_elbow" if role == "left_hand" else "right_elbow"
+                    if e_role in src_map and role in src_hand_rel_cal:
+                        r_e = (src_arm.matrix_world @ src_arm.pose.bones[src_map[e_role]].matrix).to_3x3().normalized()
+                        r_h = (src_arm.matrix_world @ spb.matrix).to_3x3().normalized()
+                        rel_cur = r_e.inverted() @ r_h
+                        rel_delta = src_hand_rel_cal[role].inverted() @ rel_cur
+                        q_raw = rel_delta.to_quaternion()
+                        if q_raw.w < 0.0:
+                            q_raw.negate()
+                        # Attenuate noisy End-Site wrist sway cleanly and clamp to graceful human limits!
+                        q = Quaternion((1.0, 0.0, 0.0, 0.0)).slerp(q_raw, 0.30)
+                        q = _clamp_quaternion_swing_twist(q, max_swing_deg=22.0, max_twist_deg=10.0)
+                    else:
+                        q = Quaternion((1.0, 0.0, 0.0, 0.0))
+                else:
+                    R_src_w = (src_arm.matrix_world @ spb.matrix).to_3x3().normalized()
+                    F_src_cur_w = R_align @ (R_src_w @ C_src[role])
+                    R_desired_w = F_src_cur_w @ T_tgt[role]
+                    R_pose_local = R_rest_rel.inverted() @ (R_parent_cur_w.inverted() @ R_desired_w)
+                    q = R_pose_local.to_quaternion()
+                    if role in ("left_hand", "right_hand"):
+                        q = _clamp_quaternion_swing_twist(q, max_swing_deg=42.0, max_twist_deg=20.0)
+                    elif role in ("left_elbow", "right_elbow"):
+                        q = _clamp_quaternion_swing_twist(q, max_swing_deg=138.0, max_twist_deg=72.0)
+
+                # Continuity hemisphere check + light temporal slerp smoothing on arms/wrists to prevent jitter/pops
+                if role in prev_q:
+                    pq = prev_q[role]
+                    if q.dot(pq) < 0.0:
+                        q.negate()
+                    if role in ("left_hand", "right_hand"):
+                        q = pq.slerp(q, 0.42).normalized()
+                    elif role in ("left_elbow", "right_elbow"):
+                        q = pq.slerp(q, 0.78).normalized()
+                prev_q[role] = q.copy()
+
+                # Record actual post-clamped world matrix for children in the kinematic chain
+                solved_tgt_w[role] = R_parent_cur_w @ R_rest_rel @ q.to_matrix()
+
                 tpb.rotation_mode = "QUATERNION"
                 tpb.rotation_quaternion = q
                 tpb.keyframe_insert(data_path="rotation_quaternion", frame=tf)
 
                 if role in ("left_lower_leg", "right_lower_leg"):
                     lower_leg_motion_sum += abs(q.angle)
+                elif role in ("left_hand", "right_hand"):
+                    max_wrist_deg_observed = max(max_wrist_deg_observed, math.degrees(q.angle))
 
             # Root (hips) world translation: centered horizontally at stage (0,0), height-scaled vertically
             src_hips_cur_w = src_arm.matrix_world @ src_arm.pose.bones[src_hips_name].head
@@ -891,6 +1031,9 @@ def apply_dance_motion_to_avatar(
             if o and o.name in bpy.data.objects:
                 bpy.data.objects.remove(o, do_unlink=True)
 
+    # Graceful articulated idol dance finger poses (eliminates stiff flat mannequin paddles!)
+    finger_bones_baked = _bake_idol_dance_fingers(tgt_arm, tgt_map, f_start, f_end, fps, list(beats_sec or []))
+
     # Secondary hair & skirt physics baking
     phys_count = 0
     if enable_physics:
@@ -918,6 +1061,8 @@ def apply_dance_motion_to_avatar(
         "calibration_frame": f_cal,
         "trimmed_start_frame": play_f0,
         "lower_leg_motion_rad": round(lower_leg_motion_sum, 3),
+        "max_wrist_deg": round(max_wrist_deg_observed, 1),
+        "finger_bones_baked": finger_bones_baked,
         "min_foot_floor_delta_m": round(min_foot_z_observed, 4) if min_foot_z_observed < 50 else 0.0,
         "physics_bones_baked": phys_count,
     }

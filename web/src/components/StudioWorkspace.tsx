@@ -376,10 +376,19 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
   const [voice, setVoice] = useState("Vivian");
   const [voiceInstruct, setVoiceInstruct] = useState("清晰自然、节奏明快且有重点强调的科技解说语气");
 
-  // Programmatic & Orchestration CLI state
-  const [cliBackend, setCliBackend] = useState<string>("codex");
+  // Programmatic & Orchestration CLI state (remembers preferred Agent across new projects)
+  const [cliBackend, setCliBackend] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem("reelduct_preferred_cli") || "";
+      if (saved && saved !== "qoder") return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return "codex";
+  });
   const [model, setModel] = useState("");
   const [reasoningEffort, setReasoningEffort] = useState<"low" | "medium" | "high">("medium");
+  const [switchingAgent, setSwitchingAgent] = useState(false);
 
   // Native Multimodal state
   const [qoderModel, setQoderModel] = useState("Qwen4-Max");
@@ -508,6 +517,8 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
   const isOrchestration = activeParadigm === "agent_orchestration";
   const isEditing = activeParadigm === "video_editing";
   const isDigitalHuman = activeParadigm === "digital_human";
+  const isProgrammatic = activeParadigm === "programmatic_code";
+  const isDanceMode = isDigitalHuman && dhMode === "dance";
   const videoModelsList = nativeVideoModels.length > 0 ? nativeVideoModels : DEFAULT_NATIVE_MODELS;
 
   const onlineNode = nodes.find((n) => n.online) || nodes[0] || null;
@@ -1058,6 +1069,80 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
     }
   };
 
+  const handleSwitchAgent = async (nextBackend: string, nextModel = "") => {
+    const cleanBackend = nextBackend.trim() || "codex";
+    setCliBackend(cleanBackend);
+    setModel(nextModel);
+    if (!isNative && cleanBackend !== "qoder") {
+      try {
+        window.localStorage.setItem("reelduct_preferred_cli", cleanBackend);
+      } catch {
+        // ignore
+      }
+    }
+    if (selectedId && detail && detail.project.id === selectedId && !isNative) {
+      setSwitchingAgent(true);
+      try {
+        const res = await api.updateProject(selectedId, {
+          cli_backend: cleanBackend,
+          model: nextModel,
+        });
+        setDetail((prev) => {
+          if (!prev || prev.project.id !== selectedId) return prev;
+          const updated = { ...prev, project: res.project };
+          detailCacheRef.current.set(selectedId, { detail: updated, updatedAt: res.project.updated_at });
+          return updated;
+        });
+      } catch {
+        // local state still applied for next submit/approve
+      } finally {
+        setSwitchingAgent(false);
+      }
+    }
+  };
+
+  const handleRetryWithAgent = async (nextBackend: string) => {
+    if (!detail || !latestRun || isRunActive || submitting || approving) return;
+    setError("");
+    await handleSwitchAgent(nextBackend, "");
+    const nextOptions: RunOptionsPayload = {
+      ...buildOptions(),
+      cli_backend: nextBackend,
+      model: "",
+    };
+    const isRenderRetry = latestRun.mode === "render" && Boolean(draftDoc || detail.latest_storyboard);
+    if (isRenderRetry) {
+      setApproving(true);
+      try {
+        await api.approveScript(detail.project.id, {
+          storyboard: draftDoc || detail.latest_storyboard || undefined,
+          options: nextOptions,
+        });
+        await loadDetail(detail.project.id, { force: true });
+        await onRefreshProjects();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "切换 Agent 重试渲染失败");
+      } finally {
+        setApproving(false);
+      }
+    } else {
+      setSubmitting(true);
+      try {
+        await api.sendFollowup(detail.project.id, {
+          prompt: latestRun.prompt || detail.project.title,
+          mode: latestRun.mode || "script",
+          options: nextOptions,
+        });
+        await loadDetail(detail.project.id, { force: true });
+        await onRefreshProjects();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "切换 Agent 重试失败");
+      } finally {
+        setSubmitting(false);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim() || submitting) return;
@@ -1388,8 +1473,17 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                 setSelectedId(null);
                 setDetail(null);
                 setError("");
-                if (!isNative && cliBackend === "qoder") {
-                  setCliBackend("codex");
+                if (!isNative) {
+                  let pref = cliBackend;
+                  try {
+                    const saved = window.localStorage.getItem("reelduct_preferred_cli");
+                    if (saved) pref = saved;
+                  } catch {
+                    // ignore
+                  }
+                  const healthyFallback = activeCliPool.find((b) => b.available && b.authenticated)?.id || "codex";
+                  const chosen = pref && pref !== "qoder" ? pref : healthyFallback;
+                  setCliBackend(chosen);
                   setModel("");
                 }
                 setMobilePane("chat");
@@ -1783,11 +1877,127 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                 {latestRun && (
                   <LiveEventStream run={latestRun} events={liveEvents} onCancel={handleCancelRun} />
                 )}
+                {!isNative && latestRun && latestRun.status === "failed" && !isRunActive && (() => {
+                  const alternatives = activeCliPool.filter(
+                    (b) => b.id !== latestRun.cli_backend && b.available && b.authenticated && (!isProgrammatic || b.id === "codex" || b.id === "antigravity")
+                  );
+                  const fallbackAlts =
+                    alternatives.length > 0
+                      ? alternatives
+                      : [
+                          { id: "antigravity", label: "Antigravity CLI (agy)" },
+                          { id: "codex", label: "Codex CLI" },
+                        ].filter((b) => b.id !== latestRun.cli_backend);
+                  if (fallbackAlts.length === 0) return null;
+                  return (
+                    <div
+                      style={{
+                        marginTop: 10,
+                        padding: "10px 12px",
+                        borderRadius: 10,
+                        border: "1px solid var(--accent-border)",
+                        background: "var(--accent-dim)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 8,
+                        flexWrap: "wrap",
+                        fontSize: 12,
+                      }}
+                    >
+                      <span style={{ color: "var(--text)", fontWeight: 500 }}>
+                        当前 Agent（{formatBackendBadge(latestRun.cli_backend)}）执行失败，可一键切换其他可用 Agent 接续重试：
+                      </span>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {fallbackAlts.map((alt) => (
+                          <button
+                            key={alt.id}
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ padding: "4px 10px", fontSize: 11.5 }}
+                            disabled={submitting || approving || switchingAgent}
+                            onClick={() => void handleRetryWithAgent(alt.id)}
+                          >
+                            改用 {alt.label} 重试
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             )}
           </div>
 
           <form className="composer" onSubmit={handleSubmit}>
+            {!isNative && (() => {
+              const selectableClis = isProgrammatic
+                ? (cliBackends.length > 0
+                    ? cliBackends.filter((b) => b.id === "codex" || b.id === "antigravity")
+                    : [
+                        { id: "codex", label: "Codex CLI", available: true, authenticated: true, hint: "", models: [] },
+                        { id: "antigravity", label: "Antigravity CLI (agy)", available: true, authenticated: true, hint: "", models: [] },
+                      ])
+                : activeCliPool.length > 0
+                ? activeCliPool
+                : [
+                    { id: "codex", label: "Codex CLI", available: true, authenticated: true, hint: "", models: [] },
+                    { id: "antigravity", label: "Antigravity CLI (agy)", available: true, authenticated: true, hint: "", models: [] },
+                    { id: "qoder", label: "Qoder CN CLI", available: true, authenticated: false, hint: "", models: [] },
+                  ];
+              const curCliObj = selectableClis.find((b) => b.id === cliBackend);
+              const curCliWarn = curCliObj && (!curCliObj.available || !curCliObj.authenticated);
+              return (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    flexWrap: "wrap",
+                    paddingBottom: 6,
+                    borderBottom: "1px solid var(--border)",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 11.5, color: "var(--muted)", fontWeight: 600 }}>执行 Agent</span>
+                    <select
+                      className="select"
+                      style={{ fontSize: 12, padding: "3px 8px", minWidth: 150 }}
+                      value={cliBackend}
+                      disabled={isRunActive || switchingAgent}
+                      onChange={(e) => void handleSwitchAgent(e.target.value, "")}
+                    >
+                      {selectableClis.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.label}
+                          {!b.available ? " [离线]" : !b.authenticated ? " [无额度/需登录]" : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="select"
+                      style={{ fontSize: 12, padding: "3px 8px", maxWidth: 190 }}
+                      value={model}
+                      disabled={isRunActive || switchingAgent}
+                      onChange={(e) => void handleSwitchAgent(cliBackend, e.target.value)}
+                    >
+                      <option value="">默认{resolvedDefaultModel ? ` (${resolvedDefaultModel})` : ""}</option>
+                      {availableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {curCliWarn && curCliObj?.hint && (
+                    <span style={{ fontSize: 11, color: "#b45309", maxWidth: 420 }}>
+                      ⚠ {curCliObj.hint}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
             {isEditing && !detail && (
               <div
                 style={{
@@ -2295,14 +2505,61 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                           {activeStoryboard.character.style_summary}
                         </div>
                       )}
-                      {activeStoryboard.scene?.screen_title && (
-                        <div className="scene-visual-note">
-                          <strong>演播大屏：</strong>
-                          {activeStoryboard.scene.screen_title}
-                          {activeStoryboard.scene.screen_bullets && activeStoryboard.scene.screen_bullets.length > 0
-                            ? `（${activeStoryboard.scene.screen_bullets.join(" / ")}）`
-                            : ""}
+                      {editingScript && !isDanceMode ? (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
+                          <label className="form-label" style={{ fontSize: 11.5 }}>
+                            演播大屏标题 (screen_title)
+                            <input
+                              className="input"
+                              style={{ fontSize: 12 }}
+                              value={draftDoc?.scene?.screen_title || ""}
+                              placeholder="留空则不挂载大屏，填写后自动生成 1920×1080 锐利演播屏"
+                              onChange={(e) =>
+                                setDraftDoc((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        scene: { ...(prev.scene || {}), screen_title: e.target.value },
+                                      }
+                                    : prev
+                                )
+                              }
+                            />
+                          </label>
+                          <label className="form-label" style={{ fontSize: 11.5 }}>
+                            演播大屏要点（每行一条，最多 4 条）
+                            <textarea
+                              className="textarea"
+                              style={{ minHeight: 58, fontSize: 12 }}
+                              value={(draftDoc?.scene?.screen_bullets || []).join("\n")}
+                              onChange={(e) => {
+                                const lines = e.target.value
+                                  .split("\n")
+                                  .map((x) => x.trim())
+                                  .filter(Boolean)
+                                  .slice(0, 4);
+                                setDraftDoc((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        scene: { ...(prev.scene || {}), screen_bullets: lines },
+                                      }
+                                    : prev
+                                );
+                              }}
+                            />
+                          </label>
                         </div>
+                      ) : (
+                        activeStoryboard.scene?.screen_title && (
+                          <div className="scene-visual-note">
+                            <strong>演播大屏：</strong>
+                            {activeStoryboard.scene.screen_title}
+                            {activeStoryboard.scene.screen_bullets && activeStoryboard.scene.screen_bullets.length > 0
+                              ? `（${activeStoryboard.scene.screen_bullets.join(" / ")}）`
+                              : ""}
+                          </div>
+                        )
                       )}
                     </div>
                   )}
@@ -2972,8 +3229,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                       className="select"
                       value={cliBackend}
                       onChange={(e) => {
-                        setCliBackend(e.target.value);
-                        setModel("");
+                        void handleSwitchAgent(e.target.value, "");
                       }}
                     >
                       {(orchestratorClis.length > 0
@@ -3180,8 +3436,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                       className="select"
                       value={cliBackend}
                       onChange={(e) => {
-                        setCliBackend(e.target.value);
-                        setModel("");
+                        void handleSwitchAgent(e.target.value, "");
                       }}
                     >
                       {(orchestratorClis.length > 0
@@ -3381,8 +3636,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                       className="select"
                       value={cliBackend}
                       onChange={(e) => {
-                        setCliBackend(e.target.value);
-                        setModel("");
+                        void handleSwitchAgent(e.target.value, "");
                       }}
                     >
                       {(orchestratorClis.length > 0

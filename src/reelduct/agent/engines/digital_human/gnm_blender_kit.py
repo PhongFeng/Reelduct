@@ -413,14 +413,14 @@ def create_studio_led_screen(
     *,
     name: str = "display_01",
     image_path: str | Path,
-    location: tuple[float, float, float] = (1.15, 0.85, 1.48),
-    rotation_z_deg: float = -18.0,
-    width: float = 1.65,
-    height: float = 0.93,
-    emission_strength: float = 1.15,
+    location: tuple[float, float, float] = (0.38, 0.52, 1.38),
+    rotation_z_deg: float = -12.0,
+    width: float = 0.88,
+    height: float = 0.495,
+    emission_strength: float = 1.05,
     collection: str = "StudioScene",
 ) -> dict[str, Any]:
-    """Create or update a framed 16:9 studio LED screen (`display_01`) displaying a crisp PIL-rendered graphic."""
+    """Create or update a framed 16:9 studio LED screen (`display_01`) displaying a crisp packed 1080p graphic."""
     img_p = Path(image_path).expanduser().resolve()
     if not img_p.is_file():
         raise FileNotFoundError(f"Screen graphic image not found: {img_p}")
@@ -440,12 +440,12 @@ def create_studio_led_screen(
             bpy.ops.mesh.primitive_cube_add(size=1.0, location=location)
             bez = bpy.context.active_object
             bez.name = bezel_name
-            bez.scale = (width + 0.08, 0.04, height + 0.08)
+            bez.scale = (width + 0.06, 0.03, height + 0.06)
             bez.rotation_euler = Euler((0.0, 0.0, math.radians(rotation_z_deg)), "XYZ")
             # Offset bezel slightly behind screen along local +Y
-            back_vec = Euler((0.0, 0.0, math.radians(rotation_z_deg)), "XYZ").to_matrix() @ Vector((0.0, 0.03, 0.0))
+            back_vec = Euler((0.0, 0.0, math.radians(rotation_z_deg)), "XYZ").to_matrix() @ Vector((0.0, 0.024, 0.0))
             bez.location = Vector(location) + back_vec
-            rk.shade_smooth_with_bevel(bez, bevel_width=0.012, segments=2)
+            rk.shade_smooth_with_bevel(bez, bevel_width=0.010, segments=2)
             rk.assign_material(bez, rk.make_pbr_material("StudioScreenBezel", base_color=(0.06, 0.07, 0.09), metallic=0.8, roughness=0.25))
             rk.link_to_collection(bez, collection)
 
@@ -455,9 +455,16 @@ def create_studio_led_screen(
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Roughness"].default_value = 0.15
+    bsdf.inputs["Roughness"].default_value = 0.22
     tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = bpy.data.images.load(str(img_p), check_existing=False)
+    img = bpy.data.images.load(str(img_p), check_existing=False)
+    try:
+        img.pack()
+    except Exception:
+        pass
+    tex.image = img
+    tex.interpolation = "Cubic"
+    tex.extension = "EXTEND"
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     if "Emission Color" in bsdf.inputs:
         nt.links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
@@ -465,7 +472,7 @@ def create_studio_led_screen(
         bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     rk.assign_material(obj, mat)
-    return {"screen_name": obj.name, "image_path": str(img_p), "location": [round(v, 3) for v in obj.location]}
+    return {"screen_name": obj.name, "image_path": str(img_p), "location": [round(v, 3) for v in obj.location], "packed": True}
 
 
 # ------------------------------------------- Anatomical World-Space Bone Helper

@@ -151,16 +151,41 @@ def build_codex_mcp_flags(mcp_spec: McpServerSpec | None) -> list[str]:
     return flags
 
 
-def write_mcp_json_config(dest_path: Path, mcp_spec: McpServerSpec) -> Path:
-    """Write standard `{\"mcpServers\": {...}}` JSON for Antigravity / Qoder / custom CLIs."""
-    payload = {
-        "mcpServers": {
-            mcp_spec.name: {
-                "command": mcp_spec.command,
-                "args": list(mcp_spec.args),
-            }
-        }
+def write_agy_mcp_plugin(workspace: Path, mcp_spec: McpServerSpec | None) -> Path | None:
+    """Stage or remove a workspace-scoped native Antigravity plugin exposing `mcp_spec` via `.agents/plugins/reelduct_mcp/`."""
+    plugin_dir = workspace / ".agents" / "plugins" / "reelduct_mcp"
+    if not mcp_spec:
+        if plugin_dir.exists():
+            shutil.rmtree(plugin_dir, ignore_errors=True)
+        return None
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "plugin.json").write_text(
+        json.dumps({"name": "reelduct_mcp"}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    server_entry: dict[str, Any] = {
+        "command": mcp_spec.command,
+        "args": list(mcp_spec.args),
     }
+    if mcp_spec.env:
+        server_entry["env"] = dict(mcp_spec.env)
+    cfg_path = plugin_dir / "mcp_config.json"
+    cfg_path.write_text(
+        json.dumps({"mcpServers": {mcp_spec.name: server_entry}}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return cfg_path
+
+
+def write_mcp_json_config(dest_path: Path, mcp_spec: McpServerSpec) -> Path:
+    """Write standard `{\"mcpServers\": {...}}` JSON for Qoder / custom CLIs."""
+    server_entry: dict[str, Any] = {
+        "command": mcp_spec.command,
+        "args": list(mcp_spec.args),
+    }
+    if mcp_spec.env:
+        server_entry["env"] = dict(mcp_spec.env)
+    payload = {"mcpServers": {mcp_spec.name: server_entry}}
     dest_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return dest_path
 
@@ -438,6 +463,7 @@ async def _run_codex_orchestrator(
 
     res = OrchestratorCliResult(returncode=-1, cli_backend="codex", model_used=model.strip(), codex_thread_id=thread_id)
     stderr_lines: list[str] = []
+    codex_errors: list[str] = []
 
     async def _read_stdout() -> None:
         while True:
@@ -452,6 +478,10 @@ async def _run_codex_orchestrator(
                 continue
             if ev.get("type") == "thread.started" and ev.get("thread_id"):
                 res.codex_thread_id = str(ev["thread_id"])
+            if ev.get("type") in ("turn.failed", "error"):
+                err_txt = str(ev.get("message") or ev.get("error") or "")
+                if err_txt and "reconnecting" not in err_txt.lower():
+                    codex_errors.append(err_txt)
             item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
             if ev.get("type") == "item.completed" and item.get("type") == "agent_message" and item.get("text"):
                 res.last_message = str(item["text"]).strip()
@@ -492,7 +522,12 @@ async def _run_codex_orchestrator(
         await asyncio.gather(t_out, t_err, return_exceptions=True)
 
     res.returncode = proc.returncode if proc.returncode is not None else -1
-    res.stderr_tail = "\n".join(stderr_lines[-30:])
+    raw_err = " | ".join(dict.fromkeys(codex_errors)) or "\n".join(stderr_lines[-30:])
+    low_err = raw_err.lower()
+    if res.returncode != 0 and any(tok in low_err for tok in ("usage_limit", "quota", "rate_limit", "429", "limit reached", "credit")):
+        res.stderr_tail = f"Codex 额度不足或触发限流（可在界面一键切换 Antigravity CLI 重试）：{raw_err}"
+    else:
+        res.stderr_tail = raw_err
     if cancel_event.is_set():
         raise asyncio.CancelledError("Cancelled during Codex 3D orchestration")
     return res
@@ -513,18 +548,20 @@ async def _run_agy_orchestrator(
     timeout_sec: int,
     role_label: str = "3D 导演",
 ) -> OrchestratorCliResult:
+    # Stage workspace-isolated native Antigravity plugin (`.agents/plugins/reelduct_mcp/`) instead of invalid `--settings mcpServers`
+    write_agy_mcp_plugin(workspace, mcp_spec)
     cmd = [
         agy_bin,
         "-p",
         prompt,
         "--output-format",
         "stream-json",
+        "--mode",
+        "auto",
+        "--no-server",
         "--dangerously-skip-permissions",
         "--disable-slash-commands",
     ]
-    if mcp_spec:
-        cfg_file = write_mcp_json_config(workspace / ".agy_mcp_settings.json", mcp_spec)
-        cmd.extend(["--settings", str(cfg_file)])
     if conversation_id:
         cmd.extend(["--conversation", conversation_id])
     if model.strip():
@@ -559,8 +596,11 @@ async def _run_agy_orchestrator(
         agy_conversation_id=conversation_id,
     )
     stderr_lines: list[str] = []
+    agy_errors: list[str] = []
+    stream_is_error = False
 
     async def _read_stdout() -> None:
+        nonlocal stream_is_error
         while True:
             raw = await _safe_readline(proc.stdout)  # type: ignore[arg-type]
             if not raw:
@@ -574,6 +614,12 @@ async def _run_agy_orchestrator(
             etype = str(ev.get("event") or "")
             if etype == "result" and isinstance(ev.get("result"), dict):
                 r_obj = ev["result"]
+                if r_obj.get("conversation_id"):
+                    res.agy_conversation_id = str(r_obj["conversation_id"])
+                if str(r_obj.get("status") or "").upper() == "ERROR" or r_obj.get("error"):
+                    stream_is_error = True
+                    if r_obj.get("error"):
+                        agy_errors.append(str(r_obj["error"]))
                 if r_obj.get("response"):
                     res.last_message = str(r_obj["response"]).strip()
             elif etype == "step_update" and isinstance(ev.get("step_update"), dict):
@@ -586,7 +632,8 @@ async def _run_agy_orchestrator(
                     res.last_message = delta
                     await emit("codex", "codex", "Antigravity 导演汇报", delta[:500], None, None)
                 elif tname:
-                    await emit("modeling", "mcp" if "blender" in tname else "command", f"工具 {tname} ({state})", delta[:280], None, None)
+                    is_mcp = any(k in tname for k in ("blender", "dh_", "ve_", "reelduct"))
+                    await emit("modeling", "mcp" if is_mcp else "command", f"工具 {tname} ({state})", delta[:280], None, None)
 
     async def _read_stderr() -> None:
         while True:
@@ -621,7 +668,12 @@ async def _run_agy_orchestrator(
         await asyncio.gather(t_out, t_err, return_exceptions=True)
 
     res.returncode = proc.returncode if proc.returncode is not None else -1
-    res.stderr_tail = "\n".join(stderr_lines[-25:])
+    if stream_is_error and res.returncode == 0:
+        res.returncode = 1
+    if agy_errors:
+        res.stderr_tail = " | ".join(dict.fromkeys(agy_errors))
+    else:
+        res.stderr_tail = "\n".join(stderr_lines[-25:])
     if cancel_event.is_set():
         raise asyncio.CancelledError("Cancelled during Antigravity 3D orchestration")
     return res

@@ -192,11 +192,12 @@ def build_digital_human_execution_prompt(
 1. 调用 `dh_get_workspace_state()` 读取已审批 `storyboard.json` 与 `project.config.json`。
 2. 准备虚拟人角色：按上述策略加载已有角色（`dh_load_avatar`）或导入新角色（`dh_import_avatar_asset`）并保存复用。记录角色的头部高度 `head_z`（约 `1.40~1.62m`）。
 3. **必须调用 `dh_setup_virtual_studio(...)`** 一键搭建 2.5D 虚拟制片摄影棚：
-   - 传入 `template='{opts.dh_scene_template}'`、`custom_prompt='{opts.dh_scene_prompt}'`、`avatar_head_z=<head_z + 0.05>`、`avatar_x=0.0`、`render_engine='{opts.dh_render_engine}'`、`stylized_vrm={str(is_vrm)}`；
-   - 该工具会自动加载 4K AI 实景虚化摄影棚弧形背景墙 + 匹配 Poly Haven 2K Studio HDRI + 3 点人像眼神柔光箱 + 52mm `f/2.4` 物理光学景深镜头。**禁止再用 bpy 方块手工搭建粗糙房间墙面或柱子！**
-4. 若 `storyboard.json["scene"]` 指定了 `screen_title` / `screen_bullets`，调用 `dh_update_studio_screen(...)` 在人物侧后方挂上一块超薄拉丝铝悬浮玻璃大屏 `display_01`（如位置 `[0.95, 0.72, head_z]` 或 `[-0.95, 0.72, head_z]`，绝不遮挡人物身体）。
+   - 若本片带有右侧悬浮演播大屏 `display_01`，请先在加载角色时设置 `location_json="[-0.36, 0, 0]"`，并传入 `avatar_x=-0.36` 形成主播居左 1/3、大屏居右 2/3 的经典广播级双栏构图（无大屏时用 `avatar_x=0.0`）；
+   - 传入 `template='{opts.dh_scene_template}'`、`custom_prompt='{opts.dh_scene_prompt}'`、`avatar_head_z=<head_z + 0.05>`、`render_engine='{opts.dh_render_engine}'`、`stylized_vrm={str(is_vrm)}`；
+   - 该工具会自动加载 4K AI 实景虚化摄影棚弧形背景墙 + 匹配 Poly Haven 2K Studio HDRI + 3 点人像眼神柔光箱 + 52mm `f/8.0` 广播级全景深镜头（保证主播与悬浮演播大屏同时锐利清晰，背景 4K 墙自带自然 `f/2.0` 实景虚化）。**禁止再用 bpy 方块手工搭建粗糙房间墙面或柱子！**
+4. 若 `storyboard.json["scene"]` 指定了 `screen_title` / `screen_bullets`，**必须调用 `dh_update_studio_screen(...)`** 在人物右侧挂上一块 1920×1080 锐利超薄悬浮玻璃大屏 `display_01`（默认位置 `[0.38, 0.52, 1.38]`、旋转 `-12°`、尺寸 `0.88×0.495m`，100% 完整入镜且紧贴焦平面清晰锐利，贴图自动打包绝不出现紫屏）。**严禁自行向 `display_01` 挂载未补帧的图片序列，避免尾帧缺图变紫！**
 5. 调用 `dh_synthesize_and_align_performance()` 合成 Qwen3-TTS 配音、执行 `mlx-whisper + pypinyin` 中文音素/关键词强对齐并生成 `timeline.json`。
-6. 调用 `dh_bake_performance_timeline()` 将 15 种中文口型、表情、自然眨眼、眼神、呼吸、20+ 关键词手势与运镜自动烘焙至虚拟人骨架（自动适配 VRoid VRM 0.0 & 1.0 / ARKit GLB / FBX）。
+6. 调用 `dh_bake_performance_timeline()` 将 15 种中文口型、表情、自然眨眼、平滑视线、呼吸、20+ 关键词手势与运镜自动烘焙至虚拟人骨架（自动适配 VRoid VRM 0.0 & 1.0 / ARKit GLB / FBX）。**严禁再通过 `dh_exec_python` 逐帧叠加修改眼球骨骼 `J_Adj_*_FaceEye`，否则会导致眼球来回闪动！**
 7. 调用 `dh_check_framing_and_occlusion()` 验证头部安全区入镜且零前景遮挡；如有告警立即微调相机或屏位。
 8. **必须调用 `dh_render_lipsync_contact_sheet()`** 审视 6 宫格口型/闭唇/手势/影棚光影验收图（检查面部表情生动、双手自然张开、口型清晰）。
 9. **必须调用 `dh_render_and_compose(burn_subtitles={str(opts.enable_subtitles)})`** 完成 Metal GPU 帧序列渲染、FFmpeg 音画与中文字幕封装及质量门禁校验，确认 `qc.passed == true` 后输出简洁中文交付总结。

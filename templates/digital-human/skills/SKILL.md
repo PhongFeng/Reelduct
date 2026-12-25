@@ -12,10 +12,12 @@ description: >
 - **高精虚拟主播资产**：
   - 使用 `dh_load_avatar("vroid_sakura" / "vroid_ren" / "vroid_seed")` 直接复用已缓存的 CC0 VRoid `.vrm` 虚拟主播，或调用 `dh_import_avatar_asset(...)` 导入用户上传的 `.vrm` / `.glb` / `.fbx` 模型，保留完整 MToon 材质与 57 组面部表情/口型绑点。
   - **严禁**再用 `bpy` 原语拼接塑料块头发、挤出壳层衣服，或手写低精度方块房间！
-- **2.5D 虚拟制片影棚**：
-  - **必须调用 `dh_setup_virtual_studio(template, custom_prompt, avatar_head_z, render_engine, stylized_vrm=True)`** 一键挂载 4K AI 实景虚化弧形背景墙 + Poly Haven Studio HDRI 物理反射照明 + 3 点眼神柔光箱 + 52mm `f/2.4` 光学景深人像镜头。
+- **2.5D 虚拟制片影棚与锐利演播大屏**：
+  - **必须调用 `dh_setup_virtual_studio(template, custom_prompt, avatar_head_z, render_engine, stylized_vrm=True)`** 一键挂载 4K AI 实景虚化弧形背景墙 + Poly Haven Studio HDRI 物理反射照明 + 3 点眼神柔光箱 + 52mm `f/8.0` 广播级清晰人像镜头（确保主播与大屏文字同时锐利，背景墙自带 `f/2.0` 光学虚化）。
+  - 演播大屏必须使用 `dh_update_studio_screen(...)` 生成并打包 1920×1080 锐利 PNG 贴图，**严禁**挂载未补齐尾帧的图片序列（防止尾帧缺图变紫色）。
 - **跨骨架统一音画表演**：
-  - 必须先调用 `dh_synthesize_and_align_performance()` 生成 Qwen3-TTS 配音与 `timeline.json`，再调用 `dh_bake_performance_timeline()` 自动适配 VRM 0.0 & 1.0 / ARKit GLB / FBX 骨架，完成 15 种中文口型、表情、眨眼、眼神、呼吸与 20+ 关键词锚定手势烘焙。
+  - 必须先调用 `dh_synthesize_and_align_performance()` 生成 Qwen3-TTS 配音与 `timeline.json`，再调用 `dh_bake_performance_timeline()` 自动适配 VRM 0.0 & 1.0 / ARKit GLB / FBX 骨架，完成 15 种中文口型、表情、眨眼、平滑视线、呼吸与 20+ 关键词锚定手势烘焙。
+  - **严禁**再通过 `dh_exec_python` 在已有关键帧上叠加旋转眼球骨骼 `J_Adj_*_FaceEye`（会导致眼球锯齿闪动）。
 
 ## 2. 标准制片步骤（严格按序）
 1. `dh_get_workspace_state()`：读取已审批 `storyboard.json` 与 `project.config.json`。

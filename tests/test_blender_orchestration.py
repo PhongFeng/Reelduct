@@ -81,6 +81,24 @@ def test_cli_adapters_mcp_config_generation(tmp_path: Path) -> None:
     parsed = json.loads(json_cfg.read_text(encoding="utf-8"))
     assert parsed["mcpServers"]["reelduct_blender"]["command"] == "/usr/bin/python3"
 
+    # Antigravity workspace-isolated native plugin MCP staging
+    from reelduct.agent.engines.blender_orchestration.cli_adapters import write_agy_mcp_plugin
+
+    agy_spec = McpServerSpec(
+        name="reelduct_digital_human",
+        command="/usr/bin/python3",
+        args=["-m", "reelduct.cli", "digital-human-mcp", "--workspace", str(tmp_path)],
+        env={"REELDUCT_TTS_URL": "http://127.0.0.1:8791"},
+    )
+    agy_cfg = write_agy_mcp_plugin(tmp_path, agy_spec)
+    assert agy_cfg is not None and agy_cfg.is_file()
+    assert (tmp_path / ".agents" / "plugins" / "reelduct_mcp" / "plugin.json").is_file()
+    agy_parsed = json.loads(agy_cfg.read_text(encoding="utf-8"))
+    assert agy_parsed["mcpServers"]["reelduct_digital_human"]["env"]["REELDUCT_TTS_URL"] == "http://127.0.0.1:8791"
+    # Passing None cleans up workspace MCP plugin cleanly
+    assert write_agy_mcp_plugin(tmp_path, None) is None
+    assert not (tmp_path / ".agents" / "plugins" / "reelduct_mcp").exists()
+
     # Custom CLI declarative registration
     (tmp_path / "orchestrator_clis.json").write_text(
         json.dumps(

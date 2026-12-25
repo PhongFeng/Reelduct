@@ -924,15 +924,28 @@ def bake_universal_digital_human_timeline(
         if not target_name or target_name == "camera":
             return 0.0
         if target_name == "left":
-            return 15.0
+            return 14.0
         if target_name == "right":
-            return -15.0
+            return -14.0
         tobj = bpy.data.objects.get(target_name)
         if tobj is None:
-            return 16.0
+            return 14.0
         rel = tobj.location - avatar_loc
         ang = math.degrees(math.atan2(rel.x, max(0.3, -rel.y + 1.2)))
-        return float(max(-26.0, min(26.0, ang)))
+        return float(max(-22.0, min(22.0, ang)))
+
+    # Precompute temporally smoothed gaze yaw across every frame (0.45s cubic smooth ramp at segment transitions)
+    # so anchor eyes NEVER snap or flicker abruptly toward the studio display!
+    raw_gaze_by_f: list[float] = [0.0] * (total_frames + 2)
+    for ff in range(1, total_frames + 1):
+        seg_ff = seg_by_frame.get(ff) or (segments[-1] if segments else {})
+        raw_gaze_by_f[ff] = _compute_target_yaw_deg(str(seg_ff.get("gaze") or "camera"))
+    half_win = max(3, int(round(fps * 0.25)))
+    smooth_gaze_by_f: list[float] = [0.0] * (total_frames + 2)
+    for ff in range(1, total_frames + 1):
+        lo = max(1, ff - half_win)
+        hi = min(total_frames, ff + half_win)
+        smooth_gaze_by_f[ff] = sum(raw_gaze_by_f[lo : hi + 1]) / float(max(1, hi - lo + 1))
 
     for f in sorted(pose_frames):
         t_sec = (f - 1) / float(fps)
@@ -945,14 +958,15 @@ def bake_universal_digital_human_timeline(
         pose["spine_3"] = _add_deg(pose["spine_3"], (-breath * 1.3, sway * 0.7, 0.0))
         pose["head"] = _add_deg(pose["head"], (math.sin(2.0 * math.pi * t_sec / 2.7) * 1.5, sway * 1.1, 0.0))
 
-        # Segment gaze direction
-        seg = seg_by_frame.get(f) or (segments[-1] if segments else {})
-        gaze_yaw = _compute_target_yaw_deg(str(seg.get("gaze") or "camera"))
-        if abs(gaze_yaw) > 1.0:
+        # Smooth natural gaze direction: head & neck carry the glance, eyes stay gentle (<= ±3.8° for VRM anime eyes!)
+        gaze_yaw = smooth_gaze_by_f[max(1, min(total_frames, f))]
+        if abs(gaze_yaw) > 0.4:
             pose["neck"] = _add_deg(pose["neck"], (0.0, 0.0, gaze_yaw * 0.35))
-            pose["head"] = _add_deg(pose["head"], (0.0, 0.0, gaze_yaw * 0.55))
-            pose["left_eye"] = (0.0, 0.0, gaze_yaw * 0.35)
-            pose["right_eye"] = (0.0, 0.0, gaze_yaw * 0.35)
+            pose["head"] = _add_deg(pose["head"], (0.0, 0.0, gaze_yaw * 0.50))
+            eye_cap = 3.8 if profile == "vrm" else 6.0
+            eye_yaw = max(-eye_cap, min(eye_cap, gaze_yaw * 0.16))
+            pose["left_eye"] = (0.0, 0.0, eye_yaw)
+            pose["right_eye"] = (0.0, 0.0, eye_yaw)
         else:
             pose["left_eye"] = (0.0, 0.0, 0.0)
             pose["right_eye"] = (0.0, 0.0, 0.0)
@@ -1050,7 +1064,7 @@ def bake_universal_digital_human_timeline(
             location=(cx, cy - base_dist, base_target_z + 0.03),
             target=(cx, cy, base_target_z),
             lens_mm=52.0,
-            dof_fstop=2.4,
+            dof_fstop=8.0,
             set_active=True,
         )
     else:
@@ -1058,12 +1072,13 @@ def bake_universal_digital_human_timeline(
         if tgt_obj is not None:
             tgt_obj.location = Vector((cx, cy, base_target_z))
 
-    # Keep optical DoF focus locked onto the avatar's eyes
+    # Keep broadcast deep-focus f/8.0 locked onto avatar eyes so BOTH presenter and floating studio LED screen stay razor sharp
     focus_empty = bpy.data.objects.get("Studio_Focus_Eyes")
     if focus_empty is not None:
         focus_empty.location = Vector((cx, cy - 0.06, head_z + 0.06))
         cam_obj.data.dof.use_dof = True
         cam_obj.data.dof.focus_object = focus_empty
+        cam_obj.data.dof.aperture_fstop = max(7.1, float(cam_obj.data.dof.aperture_fstop))
 
     if cam_obj.animation_data:
         cam_obj.animation_data_clear()

@@ -85,19 +85,19 @@ def _render_led_screen_png(
     bullets: list[str],
     theme: str = "dark_tech",
 ) -> Path:
-    """Render a crisp 1280x720 Chinese LED studio slide graphic via Pillow + macOS CJK fonts."""
+    """Render an ultra-crisp 1920x1080 supersampled Chinese LED studio slide graphic via Pillow + macOS CJK fonts."""
     from PIL import Image, ImageDraw, ImageFont
 
-    w, h = 1280, 720
+    w, h = 1920, 1080
     if theme == "light_studio":
-        bg_top, bg_bot = (242, 246, 252), (226, 234, 248)
-        accent, title_col, body_col, card_col = (79, 70, 229), (15, 23, 42), (51, 65, 85), (255, 255, 255)
+        bg_top, bg_bot = (244, 247, 253), (228, 236, 250)
+        accent, title_col, body_col, card_col = (79, 70, 229), (15, 23, 42), (30, 41, 59), (255, 255, 255)
     elif theme == "warm_office":
         bg_top, bg_bot = (34, 28, 26), (52, 40, 34)
-        accent, title_col, body_col, card_col = (245, 158, 11), (255, 251, 235), (226, 214, 200), (62, 49, 43)
+        accent, title_col, body_col, card_col = (245, 158, 11), (255, 251, 235), (236, 226, 214), (62, 49, 43)
     else:
-        bg_top, bg_bot = (13, 19, 36), (22, 34, 62)
-        accent, title_col, body_col, card_col = (56, 189, 248), (248, 250, 252), (203, 213, 225), (30, 44, 76)
+        bg_top, bg_bot = (11, 18, 34), (20, 33, 60)
+        accent, title_col, body_col, card_col = (56, 189, 248), (248, 250, 252), (226, 232, 240), (26, 40, 72)
 
     im = Image.new("RGB", (w, h), bg_top)
     draw = ImageDraw.Draw(im)
@@ -106,10 +106,7 @@ def _render_led_screen_png(
         col = tuple(int(bg_top[c] * (1 - t) + bg_bot[c] * t) for c in range(3))
         draw.line([(0, y), (w, y)], fill=col)
 
-    # Subtle tech grid accent lines
-    for gx in range(80, w, 120):
-        draw.line([(gx, 0), (gx, h)], fill=(*accent[:3],), width=1) if False else None
-    draw.rectangle([56, 54, 72, 140], fill=accent)
+    draw.rectangle([84, 82, 108, 212], fill=accent)
 
     font_candidates = [
         "/System/Library/Fonts/PingFang.ttc",
@@ -128,20 +125,20 @@ def _render_led_screen_png(
                 pass
         return ImageFont.load_default()
 
-    f_eyebrow = _load_font(24)
-    f_title = _load_font(54)
-    f_bullet = _load_font(34)
+    f_eyebrow = _load_font(34)
+    f_title = _load_font(82)
+    f_bullet = _load_font(50)
 
-    draw.text((92, 56), "REELDUCT DIGITAL HUMAN STUDIO", fill=accent, font=f_eyebrow)
-    draw.text((92, 92), (title or "AI 数字人演播室")[:26], fill=title_col, font=f_title)
+    draw.text((138, 84), "REELDUCT DIGITAL HUMAN STUDIO", fill=accent, font=f_eyebrow)
+    draw.text((138, 138), (title or "AI 数字人演播室")[:26], fill=title_col, font=f_title)
 
-    y_cursor = 210
+    y_cursor = 314
     for idx, b in enumerate((bullets or ["实时中文口型同步 · 15 种标准音素口型", "关键词驱动手势锚点 · 跨场景人物复用"])[:4]):
-        draw.rounded_rectangle([72, y_cursor, w - 72, y_cursor + 96], radius=16, fill=card_col, outline=accent, width=2)
-        draw.ellipse([100, y_cursor + 30, 136, y_cursor + 66], fill=accent)
-        draw.text((111, y_cursor + 33), str(idx + 1), fill=(255, 255, 255), font=f_eyebrow)
-        draw.text((160, y_cursor + 28), str(b)[:36], fill=body_col, font=f_bullet)
-        y_cursor += 118
+        draw.rounded_rectangle([108, y_cursor, w - 108, y_cursor + 144], radius=24, fill=card_col, outline=accent, width=3)
+        draw.ellipse([150, y_cursor + 45, 204, y_cursor + 99], fill=accent)
+        draw.text((167, y_cursor + 50), str(idx + 1), fill=(255, 255, 255), font=f_eyebrow)
+        draw.text((240, y_cursor + 42), str(b)[:36], fill=body_col, font=f_bullet)
+        y_cursor += 176
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     im.save(out_path, format="PNG")
@@ -640,10 +637,12 @@ def create_digital_human_mcp_server(
         bullets_json: str = "[]",
         screen_obj_name: str = "display_01",
         theme: str = "dark_tech",
-        location_json: str = "[-0.98, 0.72, 1.44]",
-        rotation_z_deg: float = 16.0,
+        location_json: str = "[0.38, 0.52, 1.38]",
+        rotation_z_deg: float = -12.0,
+        width: float = 0.88,
+        height: float = 0.495,
     ) -> str:
-        """Render a crisp 16:9 Chinese slide graphic and mount/update it on the 3D studio LED screen (`display_01`)."""
+        """Render a crisp 1920x1080 16:9 Chinese slide graphic and mount/update it on the 3D studio LED screen (`display_01`)."""
         try:
             bullets = json.loads(bullets_json) if bullets_json.strip() else []
             if not isinstance(bullets, list):
@@ -653,7 +652,7 @@ def create_digital_human_mcp_server(
         try:
             loc = json.loads(location_json)
         except Exception:
-            loc = [1.15, 0.85, 1.48]
+            loc = [0.38, 0.52, 1.38]
         img_p = ws / "previews" / f"{re.sub(r'[^a-zA-Z0-9_-]', '_', screen_obj_name)}_slide.png"
         await asyncio.to_thread(_render_led_screen_png, img_p, title=title, bullets=[str(x) for x in bullets], theme=theme)
         _emit_event("modeling", "blender", f"更新演播室大屏 · {screen_obj_name}", title[:60], 0.45)
@@ -664,6 +663,8 @@ def create_digital_human_mcp_server(
                 "image_path": str(img_p),
                 "location": [float(loc[0]), float(loc[1]), float(loc[2])],
                 "rotation_z_deg": float(rotation_z_deg),
+                "width": float(width),
+                "height": float(height),
             },
         )
         return json.dumps(res, ensure_ascii=False, indent=2)

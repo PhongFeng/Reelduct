@@ -397,9 +397,9 @@ class DigitalHumanEngine(VideoEngine):
                 mcp_spec=None,
                 model=opts.model,
                 reasoning_effort=opts.reasoning_effort,
-                codex_thread_id=dispatch.codex_thread_id if dispatch.is_followup else None,
-                agy_conversation_id=dispatch.agy_conversation_id if dispatch.is_followup else None,
-                qoder_session_id=dispatch.qoder_session_id if dispatch.is_followup else None,
+                codex_thread_id=dispatch.codex_thread_id if (dispatch.is_followup and cli_backend == "codex") else None,
+                agy_conversation_id=dispatch.agy_conversation_id if (dispatch.is_followup and cli_backend == "antigravity") else None,
+                qoder_session_id=dispatch.qoder_session_id if (dispatch.is_followup and cli_backend == "qoder") else None,
                 timeout_sec=360,
                 role_label="数字人表演导演",
             )
@@ -521,7 +521,15 @@ class DigitalHumanEngine(VideoEngine):
         out_video = ws / "out" / "final.mp4"
         out_poster = ws / "out" / "poster.jpg"
         out_qc = ws / "out" / "qc.json"
-        is_iterate = bool(dispatch.is_followup and (ws / "scene.blend").is_file() and out_video.is_file())
+        # When regenerating from an approved/edited storyboard (in-place script edit -> regenerate),
+        # always start from a clean scene (`load_blend=None`) so cached reusable avatar + new storyboard
+        # render cleanly with zero stale textures, eye flickers, or duplicated avatars!
+        is_iterate = bool(
+            dispatch.is_followup
+            and not dispatch.approved_storyboard
+            and (ws / "scene.blend").is_file()
+            and out_video.is_file()
+        )
         if out_video.is_file():
             out_video.replace(ws / "out" / "prev_final.mp4")
 
@@ -634,9 +642,9 @@ class DigitalHumanEngine(VideoEngine):
                 mcp_spec=mcp_spec,
                 model=opts.model,
                 reasoning_effort=opts.reasoning_effort,
-                codex_thread_id=dispatch.codex_thread_id if is_iterate else None,
-                agy_conversation_id=dispatch.agy_conversation_id if is_iterate else None,
-                qoder_session_id=dispatch.qoder_session_id if is_iterate else None,
+                codex_thread_id=dispatch.codex_thread_id if (is_iterate and cli_backend == "codex") else None,
+                agy_conversation_id=dispatch.agy_conversation_id if (is_iterate and cli_backend == "antigravity") else None,
+                qoder_session_id=dispatch.qoder_session_id if (is_iterate and cli_backend == "qoder") else None,
                 timeout_sec=max(3600, self.config.run_timeout_sec * 3),
                 role_label="数字人美术与表演导演",
             )

@@ -549,6 +549,125 @@ class BlenderWorkerServer:
             "height": rows * tile_h,
         }
 
+    def _sanitize_scene_before_render(self, f_start: int, f_end: int) -> dict[str, Any]:
+        """Pre-render guard: prevents missing-sequence purple/magenta screens, blurry studio displays & eye-bone sawtooth flickers."""
+        import math as _math
+        import re as _re
+        import shutil as _shutil
+
+        fixes: list[str] = []
+        scene = bpy.context.scene
+
+        # 1. Image & Image-Sequence Missing-Frame Guard (eliminates Blender solid magenta/purple screen at tail!)
+        for mat in bpy.data.materials:
+            if not getattr(mat, "use_nodes", False) or not mat.node_tree:
+                continue
+            for node in mat.node_tree.nodes:
+                if node.type != "TEX_IMAGE" or node.image is None:
+                    continue
+                img = node.image
+                if img.source == "SEQUENCE":
+                    raw_fp = bpy.path.abspath(img.filepath) if img.filepath else ""
+                    fp = Path(raw_fp) if raw_fp else None
+                    if fp and fp.parent.is_dir():
+                        m = _re.match(r"^(.*?)(\d+)(\.[^.]+)$", fp.name)
+                        if m:
+                            prefix, digits, ext = m.group(1), m.group(2), m.group(3)
+                            pad_w = len(digits)
+                            pat = _re.compile(rf"^{_re.escape(prefix)}(\d+){_re.escape(ext)}$")
+                            found: list[tuple[int, Path]] = []
+                            for cand in fp.parent.iterdir():
+                                mm = pat.match(cand.name)
+                                if mm and cand.is_file():
+                                    found.append((int(mm.group(1)), cand))
+                            if found:
+                                found.sort(key=lambda x: x[0])
+                                min_idx, _ = found[0]
+                                max_idx, max_file = found[-1]
+                                iu = node.image_user
+                                # Ensure frame_start maps safely to existing indices and pad tail frames if sequence is short!
+                                eff_start = int(getattr(iu, "frame_start", 1) or 1)
+                                eff_off = int(getattr(iu, "frame_offset", 0) or 0)
+                                needed_max = max(f_end - eff_start + 1 + eff_off, f_end + eff_off, max_idx)
+                                if min_idx == 0 and eff_off == 0 and eff_start == 1:
+                                    # 0-indexed sequence (`element-000.png..element-132.png`) with frame_start=1 requests
+                                    # index 1..133 -> shift frame_offset=-1 OR pad tail index safely!
+                                    needed_max = max(needed_max, f_end)
+                                padded = 0
+                                if needed_max > max_idx and (needed_max - max_idx) <= 120:
+                                    for extra_i in range(max_idx + 1, needed_max + 2):
+                                        dst = fp.parent / f"{prefix}{extra_i:0{pad_w}d}{ext}"
+                                        if not dst.exists():
+                                            _shutil.copy2(max_file, dst)
+                                            padded += 1
+                                    max_idx = needed_max + 1
+                                iu.frame_duration = max(int(iu.frame_duration or 1), max_idx - min_idx + 2, f_end - f_start + 4)
+                                iu.use_auto_refresh = True
+                                if padded:
+                                    fixes.append(f"padded_seq:{img.name}:+{padded}")
+                elif img.source == "FILE" and not img.packed_file and img.filepath:
+                    fp = Path(bpy.path.abspath(img.filepath))
+                    if fp.is_file():
+                        try:
+                            img.pack()
+                        except Exception:
+                            pass
+
+        # 2. Studio Display DoF Guard: when a crisp LED display (`display_01`) is in scene, prevent f/2.4 bokeh from blurring text!
+        has_display = any(
+            o.type == "MESH" and not o.hide_render and ("display_" in o.name.lower() or "studio_screen" in o.name.lower())
+            for o in bpy.data.objects
+        )
+        if has_display and scene.camera and scene.camera.data.dof.use_dof:
+            if float(scene.camera.data.dof.aperture_fstop) < 5.6:
+                scene.camera.data.dof.aperture_fstop = 8.0
+                fixes.append("raised_studio_dof_fstop_8.0")
+
+        # 3. Eye-Bone Sawtooth Flicker Guard: prevent additive scripts from creating rapid eye-roll flickering (>5° spikes)
+        max_eye_rad = _math.radians(4.5)
+        for obj in bpy.data.objects:
+            if obj.type != "ARMATURE" or not obj.animation_data or not obj.animation_data.action:
+                continue
+            act = obj.animation_data.action
+            fcurves: list[Any] = []
+            if hasattr(act, "layers") and act.layers:
+                for lay in act.layers:
+                    for st in lay.strips:
+                        for bag in st.channelbags:
+                            fcurves.extend(bag.fcurves)
+            elif hasattr(act, "fcurves"):
+                fcurves = list(act.fcurves)
+            for fc in fcurves:
+                dp = str(getattr(fc, "data_path", "") or "").lower()
+                if not any(tok in dp for tok in ("faceeye", "left_eye", "right_eye", "eye.l", "eye.r")):
+                    continue
+                if "rotation_euler" not in dp:
+                    continue
+                kps = list(fc.keyframe_points)
+                if len(kps) < 3:
+                    continue
+                vals = [float(kp.co.y) for kp in kps]
+                has_spike = any(abs(v) > max_eye_rad for v in vals)
+                has_sawtooth = any(
+                    abs(vals[i] - vals[i - 1]) > _math.radians(3.5) and (kps[i].co.x - kps[i - 1].co.x) <= 5.0
+                    for i in range(1, len(vals))
+                )
+                if has_spike or has_sawtooth:
+                    # 5-point moving average + anatomical clamp (±4.5°) eliminates flicker while keeping smooth glance!
+                    clamped = [max(-max_eye_rad, min(max_eye_rad, v)) for v in vals]
+                    smoothed = []
+                    for i in range(len(clamped)):
+                        lo, hi = max(0, i - 2), min(len(clamped) - 1, i + 2)
+                        smoothed.append(sum(clamped[lo : hi + 1]) / float(hi - lo + 1))
+                    for kp, nv in zip(kps, smoothed):
+                        kp.co.y = nv
+                        kp.handle_left_type = "AUTO_CLAMPED"
+                        kp.handle_right_type = "AUTO_CLAMPED"
+                    fc.update()
+                    fixes.append(f"smoothed_eye_fc:{dp}[{fc.array_index}]")
+
+        return {"fixes": fixes}
+
     def _render_animation(self, params: dict[str, Any]) -> dict[str, Any]:
         scene = bpy.context.scene
         f_start = int(params.get("frame_start") or scene.frame_start or 1)
@@ -559,6 +678,9 @@ class BlenderWorkerServer:
         height = int(params.get("height") or scene.render.resolution_y or 720)
         samples = int(params.get("samples") or (scene.cycles.samples if scene.render.engine == "CYCLES" else 32))
         progress_file = Path(str(params.get("progress_file") or (self.workspace / "render_progress.json")))
+
+        # Run pre-render sanitizer to prevent purple missing-sequence screens, blurry displays & eye-bone flickers!
+        self._sanitize_scene_before_render(f_start, f_end)
 
         # Clear stale frames if range changed or overwrite requested
         if bool(params.get("clean_frames", True)):

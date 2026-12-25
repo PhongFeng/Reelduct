@@ -297,6 +297,8 @@ async def test_blender53_dance_retarget_physics_stage_and_compose_smoke(tmp_path
         assert ret["lower_leg_motion_rad"] > 0.2
         assert ret["min_foot_floor_delta_m"] >= -0.02
         assert ret["physics_bones_baked"] > 0
+        assert ret.get("max_wrist_deg", 0.0) <= 46.0
+        assert ret.get("finger_bones_baked", 0) >= 20
 
         st = await rpc.call(
             "dh_setup_dance_stage",
@@ -379,3 +381,84 @@ def test_dance_storyboard_normalization_keeps_silent_dance_scenes() -> None:
     assert len(norm["scenes"]) == 2
     assert norm["scenes"][0]["narration"] == "双色霓虹脉冲开场"
     assert len(norm["performance"]) == 2
+
+
+def test_project_patch_agent_switch_and_clean_cross_agent_approve(tmp_path: Path) -> None:
+    cfg = ServerConfig.from_env(
+        {
+            "host": "127.0.0.1",
+            "port": 8799,
+            "data_dir": str(tmp_path / "data"),
+            "web_dist_dir": str(tmp_path / "web_dist"),
+            "public_host": "",
+            "operator_user": "admin",
+            "operator_pass_hash": hash_password("secret-pass"),
+            "session_secret": "test-secret-key-0123456789abcdef",
+            "node_token": "tok-1",
+        }
+    )
+    app = create_app(cfg)
+    with TestClient(app) as client:
+        r = client.post("/api/auth/login", json={"username": "admin", "password": "secret-pass"})
+        assert r.status_code == 200
+
+        # Create a dance project initially with codex
+        c = client.post(
+            "/api/studio/projects",
+            json={
+                "prompt": "测试多 Agent 切换与脚本迭代",
+                "paradigm": "digital_human",
+                "mode": "script",
+                "options": {
+                    "cli_backend": "codex",
+                    "dh_mode": "dance",
+                    "avatar_id": "vroid_ren",
+                    "dance_motion_id": "mot_bn_idol_flow",
+                },
+            },
+        )
+        assert c.status_code == 200
+        pid = c.json()["project"]["id"]
+        run_id = c.json()["run"]["id"]
+        # Mark initial run failed and simulate existing codex_thread_id
+        app.state.db.update_run(run_id, status="failed", stage="failed", error="quota")
+        app.state.db.update_project(pid, status="failed", codex_thread_id="thr_old_codex")
+
+        # Switch project agent directly via PATCH to antigravity
+        p = client.patch(
+            f"/api/studio/projects/{pid}",
+            json={"cli_backend": "antigravity", "model": "Gemini 4 Neon"},
+        )
+        assert p.status_code == 200
+        assert p.json()["project"]["cli_backend"] == "antigravity"
+        assert p.json()["project"]["model"] == "Gemini 4 Neon"
+
+        # Save edited script and approve render with antigravity -> must NOT carry old codex_thread_id!
+        sb = {
+            "title": "修改后的舞蹈蓝图",
+            "dh_mode": "dance",
+            "scenes": [{"id": "mv_01", "title": "开场", "narration": "微笑起舞", "camera": "DCAM_FrontFull"}],
+            "performance": [{"id": "mv_01", "title": "开场", "text": "微笑起舞", "narration": "微笑起舞"}],
+        }
+        s = client.put(f"/api/studio/projects/{pid}/script", json={"storyboard": sb})
+        assert s.status_code == 200
+
+        a = client.post(
+            f"/api/studio/projects/{pid}/approve",
+            json={
+                "storyboard": sb,
+                "options": {
+                    "cli_backend": "antigravity",
+                    "model": "",
+                    "dh_mode": "dance",
+                    "avatar_id": "vroid_ren",
+                    "dance_motion_id": "mot_bn_idol_flow",
+                },
+            },
+        )
+        assert a.status_code == 200
+        new_run = a.json()["run"]
+        assert new_run["cli_backend"] == "antigravity"
+        assert new_run["codex_thread_id"] is None
+        assert new_run["is_followup"] is False
+        assert "舞蹈 MV" in new_run["prompt"]

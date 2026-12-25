@@ -56,6 +56,9 @@ class UpdateProjectRequest(BaseModel):
     published: bool | None = None
     public_summary: str | None = Field(default=None, max_length=600)
     public_tag: str | None = Field(default=None, max_length=40)
+    cli_backend: str | None = Field(default=None, max_length=40)
+    model: str | None = Field(default=None, max_length=80)
+    reasoning_effort: str | None = Field(default=None, max_length=20)
 
 
 class CreateEvolutionRuleRequest(BaseModel):
@@ -442,6 +445,12 @@ async def update_project(
         updates["public_summary"] = body.public_summary.strip()
     if body.public_tag is not None and body.public_tag.strip():
         updates["public_tag"] = body.public_tag.strip()
+    if body.cli_backend is not None and body.cli_backend.strip():
+        updates["cli_backend"] = body.cli_backend.strip()
+    if body.model is not None:
+        updates["model"] = body.model.strip()
+    if body.reasoning_effort is not None and body.reasoning_effort.strip() in ("low", "medium", "high"):
+        updates["reasoning_effort"] = body.reasoning_effort.strip()
     project = db.update_project(project_id, **updates)
     return {"project": project}
 
@@ -628,12 +637,21 @@ async def approve_script_and_render(
                 "已审批视频编辑与增强方案，请按已锁定方案调用本地后期 MCP 工具完成精剪、调色、字幕、Before/After 视觉自检并封装高清成片。"
                 if project["paradigm"] == "video_editing"
                 else (
-                    "已审批数字人表演蓝图，请按已锁定台词、表情与关键词手势在 Blender 5.3 + Google GNM v4 中构建或复用角色与演播室、完成中文语音音素强对齐、口型视觉自检并渲染封装高清成片。"
+                    (
+                        "已审批 3D 舞蹈 MV 蓝图，请按已锁定舞美与运镜方案加载虚拟偶像、执行全身 22 骨舞蹈重定向与发裙物理烘焙、搭建 3D 舞台并渲染封装高清 MV。"
+                        if opts.dh_mode == "dance"
+                        else "已审批数字人表演蓝图，请按已锁定台词、表情与关键词手势在 Blender 5.3 虚拟制片摄影棚中复用角色、完成中文语音音素强对齐、口型视觉自检并渲染封装高清成片。"
+                    )
                     if project["paradigm"] == "digital_human"
                     else "已审批分镜脚本，请严格按照已确认脚本合成配音并渲染输出高清视频。"
                 )
             )
         )
+    )
+    active_has_session = (
+        (opts.cli_backend == "codex" and bool(project.get("codex_thread_id")))
+        or (opts.cli_backend == "antigravity" and bool(project.get("agy_conversation_id")))
+        or (opts.cli_backend == "qoder" and bool(project.get("qoder_session_id")))
     )
     run = db.create_run(
         project_id=project_id,
@@ -641,10 +659,8 @@ async def approve_script_and_render(
         options=opts.model_dump(),
         paradigm=project["paradigm"],
         mode="render",
-        is_followup=bool(
-            project.get("codex_thread_id") or project.get("agy_conversation_id") or project.get("qoder_session_id")
-        ),
-        codex_thread_id=project.get("codex_thread_id"),
+        is_followup=active_has_session,
+        codex_thread_id=project.get("codex_thread_id") if opts.cli_backend == "codex" else None,
     )
     msg = db.add_message(project_id, role="user", content=f"✓ {prompt_text}", run_id=run["id"])
     db.append_run_event(run["id"], stage="queued", kind="status", title="脚本已审批 · 渲染任务入队", detail="等待算力节点按已审批脚本合成配音与成片", progress=0.02)

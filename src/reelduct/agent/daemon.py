@@ -229,13 +229,12 @@ class ReelductAgentDaemon:
                         stderr=asyncio.subprocess.DEVNULL,
                         env=env,
                     )
-                    m_out, _ = await asyncio.wait_for(p_mod.communicate(), timeout=8)
+                    m_out, _ = await asyncio.wait_for(p_mod.communicate(), timeout=12)
                     if p_mod.returncode == 0:
                         for line in m_out.decode("utf-8", errors="replace").splitlines():
                             s = line.strip()
-                            if not s or s.startswith(("Available", "Model", "-", "─", "Usage")):
+                            if not s or s.startswith(("Available", "Model", "Fetching", "Error", "Warning", "-", "─", "Usage")):
                                 continue
-                            # Parse common table/bullet lines cleanly
                             cleaned = s.lstrip("*•- ").strip()
                             if not cleaned:
                                 continue
@@ -256,6 +255,7 @@ class ReelductAgentDaemon:
 
         qoder_ok = False
         qoder_auth = False
+        qoder_has_models = False
         qoder_ver = ""
         qoder_models: list[CliModelOption] = []
         qoder_default_model = "Qwen4-Max"
@@ -299,17 +299,19 @@ class ReelductAgentDaemon:
                         qoder_resolved,
                         "--list-models",
                         stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.STDOUT,
                         env=env,
                     )
                     m_out, _ = await asyncio.wait_for(p_qm.communicate(), timeout=8)
-                    if p_qm.returncode == 0:
-                        for line in m_out.decode("utf-8", errors="replace").splitlines():
+                    m_txt = m_out.decode("utf-8", errors="replace")
+                    if p_qm.returncode == 0 and "no models available" not in m_txt.lower():
+                        for line in m_txt.splitlines():
                             s = line.strip()
-                            if not s or s.upper() == "MODEL" or s.startswith(("-", "─")):
+                            if not s or s.upper() == "MODEL" or s.startswith(("-", "─", "Warning:", "Error:")):
                                 continue
                             if len(s) < 64 and not any(x.id == s for x in qoder_models):
                                 qoder_models.append(CliModelOption(id=s, label=s))
+                        qoder_has_models = len(qoder_models) > 0
                 except Exception:
                     pass
             if not qoder_models:
@@ -322,7 +324,8 @@ class ReelductAgentDaemon:
             if not any(m.id == qoder_default_model for m in qoder_models):
                 qoder_default_model = qoder_models[0].id
 
-        qoder_videogen_ok = bool(qoder_ok and qoder_auth)
+        qoder_ready = bool(qoder_ok and qoder_auth and qoder_has_models)
+        qoder_videogen_ok = qoder_ready
         qoder_videogen_model_arg = os.environ.get("REELDUCT_QODER_VIDEOGEN_MODEL_ARG", "").strip() in ("1", "true", "yes")
 
         cli_backends = [
@@ -354,14 +357,18 @@ class ReelductAgentDaemon:
                 id="qoder",
                 label="Qoder CN CLI",
                 available=qoder_ok,
-                authenticated=qoder_auth,
+                authenticated=qoder_ready,
                 version=qoder_ver,
                 default_model=qoder_default_model,
                 models=qoder_models,
                 hint=(
                     ""
-                    if (qoder_ok and qoder_auth)
-                    else ("已在 Mac mini 安装 qoderclicn，需执行 `qoderclicn login` 完成登录" if qoder_ok else "Mac mini 未检测到 qoderclicn")
+                    if qoder_ready
+                    else (
+                        "Qoder 官网账号暂无可用对话模型额度（请改用 Antigravity 或 Codex CLI；百炼 sk-sp Key 仅用于原生多模态直连视频）"
+                        if (qoder_ok and qoder_auth)
+                        else ("已在 Mac mini 安装 qoderclicn，需执行 `qoderclicn login` 完成登录" if qoder_ok else "Mac mini 未检测到 qoderclicn")
+                    )
                 ),
             ),
         ]

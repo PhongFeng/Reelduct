@@ -280,14 +280,14 @@ def create_modern_studio_monitor(
     *,
     name: str = "display_01",
     image_path: str | Path,
-    location: tuple[float, float, float] = (-0.98, 0.72, 1.44),
-    rotation_z_deg: float = 16.0,
-    width: float = 1.24,
-    height: float = 0.70,
+    location: tuple[float, float, float] = (0.38, 0.52, 1.38),
+    rotation_z_deg: float = -12.0,
+    width: float = 0.88,
+    height: float = 0.495,
     emission_strength: float = 1.05,
     collection: str = "StudioScene",
 ) -> dict[str, Any]:
-    """Create a sleek ultra-slim floating broadcast monitor with brushed-aluminum bezel & Light-Path graphic."""
+    """Create a sleek ultra-slim floating broadcast monitor with brushed-aluminum bezel & crisp packed 1080p graphic."""
     img_p = Path(image_path).expanduser().resolve()
     if not img_p.is_file():
         raise FileNotFoundError(f"Screen graphic image not found: {img_p}")
@@ -321,7 +321,7 @@ def create_modern_studio_monitor(
     )
     rk.link_to_collection(bez, collection)
 
-    # Crisp Light-Path screen material (vibrant to camera, zero washed-out glare on avatar face)
+    # Crisp Light-Path screen material (vibrant to camera, zero washed-out glare on avatar face, packed to prevent purple missing-texture!)
     mat = bpy.data.materials.get(f"{name}_Mat") or bpy.data.materials.new(name=f"{name}_Mat")
     mat.use_nodes = True
     nt = mat.node_tree
@@ -330,7 +330,14 @@ def create_modern_studio_monitor(
     lp = nt.nodes.new("ShaderNodeLightPath")
     mix = nt.nodes.new("ShaderNodeMixShader")
     tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = bpy.data.images.load(str(img_p), check_existing=False)
+    img = bpy.data.images.load(str(img_p), check_existing=False)
+    try:
+        img.pack()
+    except Exception:
+        pass
+    tex.image = img
+    tex.interpolation = "Cubic"
+    tex.extension = "EXTEND"
     em_cam = nt.nodes.new("ShaderNodeEmission")
     em_cam.inputs["Strength"].default_value = float(emission_strength)
     em_bnc = nt.nodes.new("ShaderNodeEmission")
@@ -343,4 +350,4 @@ def create_modern_studio_monitor(
     nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
     rk.assign_material(obj, mat)
 
-    return {"screen_name": obj.name, "image_path": str(img_p), "location": [round(v, 3) for v in obj.location]}
+    return {"screen_name": obj.name, "image_path": str(img_p), "location": [round(v, 3) for v in obj.location], "packed": True}

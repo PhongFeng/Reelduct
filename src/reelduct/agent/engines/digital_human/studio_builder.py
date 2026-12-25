@@ -466,7 +466,8 @@ def build_virtual_production_studio(
             metal_rgb=preset["desk_metal"],
         )
 
-    # 4. Physical 55mm Portrait Cinema Camera + Optical Depth-of-Field focused on avatar eyes
+    # 4. Physical 52mm Broadcast Portrait Camera (f/8.0 deep studio focus: razor-sharp avatar + LED display,
+    #    while the 4K virtual studio cyclorama behind already carries natural optical f/2.0 bokeh!)
     focus_empty = bpy.data.objects.get("Studio_Focus_Eyes")
     if focus_empty is None:
         focus_empty = bpy.data.objects.new("Studio_Focus_Eyes", None)
@@ -484,7 +485,7 @@ def build_virtual_production_studio(
             location=cam_loc,
             target=cam_tgt,
             lens_mm=52.0,
-            dof_fstop=2.4,
+            dof_fstop=8.0,
             collection=collection_name,
         )
     else:
@@ -492,7 +493,7 @@ def build_virtual_production_studio(
         cam_obj.data.lens = 52.0
     cam_obj.data.dof.use_dof = True
     cam_obj.data.dof.focus_object = focus_empty
-    cam_obj.data.dof.aperture_fstop = 2.4
+    cam_obj.data.dof.aperture_fstop = 8.0
     bpy.context.scene.camera = cam_obj
 
     return {
