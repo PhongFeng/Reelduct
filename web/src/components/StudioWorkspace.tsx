@@ -366,6 +366,8 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
 
   const detailCacheRef = useRef<Map<string, { detail: ProjectDetail; updatedAt: string }>>(new Map());
   const lastSelectedByParadigmRef = useRef<Record<string, string | null>>({});
+  const prevParadigmRef = useRef<string>(selectedParadigm);
+  const intentionalNewRef = useRef<boolean>(false);
   const loadSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -551,6 +553,9 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
   // Consume one-click "Use this asset in Studio" handoff from Asset Library
   useEffect(() => {
     if (!pendingAssetToUse) return;
+    intentionalNewRef.current = true;
+    abortRef.current?.abort();
+    loadSeqRef.current += 1;
     setSelectedId(null);
     setDetail(null);
     setLiveEvents([]);
@@ -691,7 +696,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
     }
   }, []);
 
-  // Keep left-rail selection strictly isolated per paradigm, with instant per-paradigm memory
+  // Keep left-rail selection isolated per paradigm without overriding intentional "New Project" mode
   useEffect(() => {
     if (
       selectedParadigm !== "programmatic_code" &&
@@ -702,20 +707,36 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
     ) {
       return;
     }
-    const belongs = selectedId ? filteredProjects.some((p) => p.id === selectedId) : false;
-    if (!belongs) {
+
+    const paradigmChanged = prevParadigmRef.current !== selectedParadigm;
+    if (paradigmChanged) {
+      prevParadigmRef.current = selectedParadigm;
       if (videoRef.current && !videoRef.current.paused) {
         videoRef.current.pause();
       }
+      if (intentionalNewRef.current) {
+        intentionalNewRef.current = false;
+        lastSelectedByParadigmRef.current[selectedParadigm] = null;
+        return;
+      }
+      const hasRemembered = Object.prototype.hasOwnProperty.call(
+        lastSelectedByParadigmRef.current,
+        selectedParadigm
+      );
       const remembered = lastSelectedByParadigmRef.current[selectedParadigm];
-      const nextId =
-        remembered && filteredProjects.some((p) => p.id === remembered)
+      const nextId = hasRemembered
+        ? remembered && filteredProjects.some((p) => p.id === remembered)
           ? remembered
-          : filteredProjects[0]?.id ?? null;
+          : remembered === null
+          ? null
+          : filteredProjects[0]?.id ?? null
+        : filteredProjects[0]?.id ?? null;
+
       setSelectedId(nextId);
       setError("");
       if (!nextId) {
         abortRef.current?.abort();
+        loadSeqRef.current += 1;
         setDetail(null);
         setLiveEvents([]);
         setDraftDoc(null);
@@ -731,10 +752,29 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
           setEditingScript(false);
         }
       }
-    } else if (selectedId) {
-      lastSelectedByParadigmRef.current[selectedParadigm] = selectedId;
+      return;
     }
-  }, [selectedParadigm, filteredProjects, selectedId, applyProjectDetail]);
+
+    // Same paradigm: if user is intentionally creating a new project (selectedId === null), never override it.
+    if (selectedId === null) {
+      return;
+    }
+    // If the currently selected project no longer exists in this paradigm (e.g. deleted), fall back cleanly.
+    const stillExists = filteredProjects.some((p) => p.id === selectedId);
+    if (!stillExists) {
+      const nextId = filteredProjects[0]?.id ?? null;
+      lastSelectedByParadigmRef.current[selectedParadigm] = nextId;
+      setSelectedId(nextId);
+      if (!nextId) {
+        abortRef.current?.abort();
+        loadSeqRef.current += 1;
+        setDetail(null);
+        setLiveEvents([]);
+        setDraftDoc(null);
+        setEditingScript(false);
+      }
+    }
+  }, [selectedParadigm, filteredProjects, applyProjectDetail]);
 
   const loadDetail = useCallback(
     async (pid: string, opts?: { force?: boolean }) => {
@@ -1470,8 +1510,17 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
               className="btn btn-primary"
               style={{ padding: "5px 9px", fontSize: 12 }}
               onClick={() => {
+                if (videoRef.current && !videoRef.current.paused) {
+                  videoRef.current.pause();
+                }
+                abortRef.current?.abort();
+                loadSeqRef.current += 1;
+                lastSelectedByParadigmRef.current[selectedParadigm] = null;
                 setSelectedId(null);
                 setDetail(null);
+                setLiveEvents([]);
+                setDraftDoc(null);
+                setEditingScript(false);
                 setError("");
                 if (!isNative) {
                   let pref = cliBackend;
@@ -2298,7 +2347,7 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                   key={activePlayerSrc}
                   src={activePlayerSrc}
                   poster={selectedArtifact.poster_url || undefined}
-                  preload={qualitySwitching ? "auto" : "none"}
+                  preload={qualitySwitching ? "auto" : "metadata"}
                   controls
                   playsInline
                   onLoadedMetadata={() => {
@@ -3492,6 +3541,30 @@ export const StudioWorkspace: React.FC<Props> = React.memo(({
                       <option value="highlight_cut">高能精剪去冗余</option>
                       <option value="dub_and_subtitle">AI 重配解说 + 字幕</option>
                       <option value="clean_watermark">去水印与洁净修复</option>
+                    </select>
+                  </label>
+                  <label className="form-label">
+                    视频下载器
+                    <select
+                      className="select"
+                      value={downloaderPlugin}
+                      onChange={(e) => setDownloaderPlugin(e.target.value)}
+                    >
+                      <option value="auto">自动（Ghost-Downloader-3 优先）</option>
+                      {downloaderPlugins.length > 0 ? (
+                        downloaderPlugins.map((dp) => (
+                          <option key={dp.id} value={dp.id} disabled={!dp.available}>
+                            {dp.label}
+                            {!dp.available ? " [离线]" : ""}
+                          </option>
+                        ))
+                      ) : (
+                        <>
+                          <option value="ghost_downloader">Ghost-Downloader-3 (默认 · 多线程/全站)</option>
+                          <option value="yt_dlp">yt-dlp (视频站点兼容)</option>
+                          <option value="direct_http">HTTP 直链流式下载</option>
+                        </>
+                      )}
                     </select>
                   </label>
                   <label className="form-label">

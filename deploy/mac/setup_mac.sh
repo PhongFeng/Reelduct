@@ -9,7 +9,7 @@ set -euo pipefail
 REELDUCT_HOME="${REELDUCT_HOME:-$HOME/Reelduct}"
 SERVER_URL="${REELDUCT_SERVER_URL:-https://reelduct.agentrib.com}"
 NODE_ID="${REELDUCT_NODE_ID:-mac-mini-m5pro}"
-NODE_NAME="${REELDUCT_NODE_NAME:-Mac mini M5 Pro}"
+NODE_NAME="${REELDUCT_NODE_NAME:-Mac mini}"
 TTS_MODEL="${REELDUCT_TTS_MODEL:-mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16}"
 PROXY_URL="${REELDUCT_PROXY_URL:-http://127.0.0.1:1082}"
 BIND_IFACE="${REELDUCT_BIND_IFACE:-}"

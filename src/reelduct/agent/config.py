@@ -295,7 +295,7 @@ class AgentConfig:
             server_url=str(ov.get("server_url") or os.environ.get("REELDUCT_SERVER_URL") or "https://reelduct.agentrib.com").rstrip("/"),
             node_token=token,
             node_id=str(ov.get("node_id") or os.environ.get("REELDUCT_NODE_ID") or socket.gethostname()).strip(),
-            node_name=str(ov.get("node_name") or os.environ.get("REELDUCT_NODE_NAME") or "Mac mini M5 Pro").strip(),
+            node_name=str(ov.get("node_name") or os.environ.get("REELDUCT_NODE_NAME") or "Mac mini").strip(),
             agent_home=agent_home,
             template_dir=_discover_template_dir(agent_home),
             remotion_base_dir=remotion_base,
